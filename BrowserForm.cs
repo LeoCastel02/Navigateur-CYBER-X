@@ -266,6 +266,14 @@ public sealed class BrowserForm : Form
                     AddHistory(view.Source.ToString(), core.DocumentTitle);
                 if (active == tab) status.Text = isPrivate ? "CYBER X • Session privée (non conservée)" : "CYBER X • Prêt";
             };
+            // La barre de recherche de la page d'accueil transmet la saisie via WebMessage.
+            core.WebMessageReceived += (_, e) =>
+            {
+                if (tab.IsClosed) return;
+                var searchText = e.TryGetWebMessageAsString();
+                if (!string.IsNullOrWhiteSpace(searchText))
+                    NavigateTab(tab, searchText);
+            };
             core.NewWindowRequested += (_, e) =>
             {
                 e.Handled = true;
