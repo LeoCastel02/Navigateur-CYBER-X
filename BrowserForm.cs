@@ -274,7 +274,7 @@ public sealed class BrowserForm : Form
                     _ => "cette autorisation"
                 };
                 var answer = MessageBox.Show(this,
-                    $"Le site {new Uri(e.Uri).Host} demande l'accès à {permissionName}.\\n\\nAutoriser uniquement si tu fais confiance à ce site ?",
+                    $"Le site {new Uri(e.Uri).Host} demande l'accès à {permissionName}.\n\nAutoriser uniquement si tu fais confiance à ce site ?",
                     "CYBER X • Autorisation du site", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 e.State = answer == DialogResult.Yes
                     ? CoreWebView2PermissionState.Allow
@@ -378,7 +378,7 @@ public sealed class BrowserForm : Form
         else
         {
             if (target.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
-                MessageBox.Show(this, "Cette connexion HTTP n'est pas chiffrée. Les données échangées peuvent être interceptées.\\n\\nContinuer quand même ?",
+                MessageBox.Show(this, "Cette connexion HTTP n'est pas chiffrée. Les données échangées peuvent être interceptées.\n\nContinuer quand même ?",
                     "CYBER X • Connexion non sécurisée", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             active.IsHome = false; active.View.CoreWebView2?.Navigate(target);
         }
@@ -392,7 +392,7 @@ public sealed class BrowserForm : Form
             var target = ResolveAddress(input);
             if (target == "cyberx://home") { tab.IsHome = true; tab.View.NavigateToString(HomeHtml()); return; }
             if (target.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
-                MessageBox.Show(this, "Cette connexion HTTP n'est pas chiffrée. Les données échangées peuvent être interceptées.\\n\\nContinuer quand même ?",
+                MessageBox.Show(this, "Cette connexion HTTP n'est pas chiffrée. Les données échangées peuvent être interceptées.\n\nContinuer quand même ?",
                     "CYBER X • Connexion non sécurisée", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             tab.IsHome = false; tab.View.CoreWebView2?.Navigate(target);
         }
@@ -500,7 +500,7 @@ public sealed class BrowserForm : Form
     {
         var sourceHost = Uri.TryCreate(e.DownloadOperation.Uri, UriKind.Absolute, out var downloadUri) ? downloadUri.Host : "site inconnu";
         if (MessageBox.Show(this,
-            $"Le site {sourceHost} souhaite télécharger un fichier.\\n\\nN'ouvre jamais un fichier inattendu ou provenant d'un site douteux. Continuer ?",
+            $"Le site {sourceHost} souhaite télécharger un fichier.\n\nN'ouvre jamais un fichier inattendu ou provenant d'un site douteux. Continuer ?",
             "CYBER X • Confirmation du téléchargement", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
         {
             e.Cancel = true;
