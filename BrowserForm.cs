@@ -686,7 +686,7 @@ input{flex:1;background:transparent;border:0;outline:0;color:white;font-size:17p
 .links{display:flex;gap:14px;justify-content:center;margin-top:32px;flex-wrap:wrap}.links a{color:#ddd;text-decoration:none;background:#24232e;padding:12px 18px;border-radius:9px;border:1px solid #39313a}.links a:hover{border-color:#ff3655}
 .note{color:#777;font-size:12px;margin-top:55px}
 </style></head><body><main><div class="logo">CYBER X</div><div class="sub">YOUR WEB. YOUR RULES.</div>
-<form class="search" onsubmit="event.preventDefault();window.chrome.webview.postMessage(document.getElementById('q').value)"><input id="q" autofocus placeholder="Rechercher ou saisir une adresse…"><button>GO</button></form>
+<form class="search" onsubmit="event.preventDefault();window.chrome.webview.postMessage(document.getElementById('q').value)"><input id="q" placeholder="Rechercher ou saisir une adresse…"><button>GO</button></form>
 <div class="links"><a href="https://www.youtube.com">YouTube</a><a href="https://www.twitch.tv">Twitch</a><a href="https://www.google.com">Google</a><a href="https://www.wikipedia.org">Wikipedia</a></div>
 <div class="note">CYBER X 0.8 • YOUR WEB. YOUR RULES.</div></main></body></html>
 """;
