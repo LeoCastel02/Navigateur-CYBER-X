@@ -53,7 +53,12 @@ public sealed class BrowserForm : Form
             if (preferences.ClearHistoryOnExit) { history.Clear(); SaveData(); }
             try { if (Directory.Exists(privateData)) Directory.Delete(privateData, true); } catch { }
         };
-        Shown += async (_, _) => await AddTab("cyberx://home");
+        Shown += async (_, _) =>
+        {
+            await AddTab("cyberx://home");
+            if (UpdateManager.ShouldCheckInBackground())
+                _ = CheckUpdatesAsync(false);
+        };
     }
 
     private void BuildInterface()
@@ -164,7 +169,7 @@ public sealed class BrowserForm : Form
         status.Dock = DockStyle.Bottom;
         status.Height = 22;
         status.ForeColor = Color.Gray;
-        status.Text = "CYBER X 0.6 • Prêt";
+        status.Text = $"CYBER X {UpdateManager.CurrentVersion.ToString(3)} • Prêt";
         browserHost.Controls.Add(status);
     }
 
@@ -489,11 +494,75 @@ public sealed class BrowserForm : Form
         }
         else if (Equals(dialog.Tag, "CHECK_UPDATES"))
         {
-            ShowMessage("La recherche manuelle est prête dans l'interface. Pour interroger les versions publiées, il faudra renseigner le propriétaire et le nom du dépôt GitHub lorsque nous le créerons.");
+            _ = CheckUpdatesAsync(true);
         }
         else if (Equals(dialog.Tag, "ROLLBACK"))
         {
-            ShowMessage("La gestion du retour à une version précédente sera activée avec l'installateur et le programme de mise à jour. Aucune ancienne version ne sera remplacée ni supprimée à cette étape.");
+            ShowRollbackDialog();
+        }
+    }
+
+    private async Task CheckUpdatesAsync(bool showUpToDate)
+    {
+        try
+        {
+            status.Text = "CYBER X • Recherche de mises à jour…";
+            var release = await UpdateManager.CheckLatestAsync();
+            UpdateManager.MarkChecked();
+            if (release is null)
+            {
+                if (showUpToDate) ShowMessage("Aucune version stable avec installateur vérifiable n'a été trouvée sur GitHub.");
+                return;
+            }
+
+            if (release.Version <= UpdateManager.CurrentVersion)
+            {
+                if (showUpToDate)
+                    ShowMessage($"CYBER X est à jour.\nVersion installée : {UpdateManager.CurrentVersion.ToString(3)}\nDernière version publiée : {release.Version.ToString(3)}");
+                return;
+            }
+
+            var notes = string.IsNullOrWhiteSpace(release.Notes) ? "Aucune note de version n'a été ajoutée." : release.Notes;
+            var prompt = $"Une nouvelle version de CYBER X est disponible !\n\nVersion actuelle : {UpdateManager.CurrentVersion.ToString(3)}\nNouvelle version : {release.Version.ToString(3)}\nPubliée le : {(release.PublishedAt == DateTime.MinValue ? "Date non précisée" : release.PublishedAt.ToString("dd/MM/yyyy"))}\n\nNotes de version :\n{notes}\n\nVeux-tu télécharger et installer cette mise à jour maintenant ?";
+            if (MessageBox.Show(this, prompt, "Mise à jour CYBER X", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
+            {
+                status.Text = "CYBER X • Mise à jour reportée";
+                return;
+            }
+
+            using var progress = new UpdateProgressDialog();
+            progress.Show(this);
+            var reporter = new Progress<int>(value => progress.SetProgress(value));
+            string installer;
+            try { installer = await UpdateManager.DownloadAndVerifyAsync(release, reporter); }
+            finally { progress.Close(); }
+            if (MessageBox.Show(this, $"Téléchargement terminé et intégrité SHA-256 vérifiée.\n\nLe programme va se fermer pour sauvegarder la version actuelle et lancer l'installation de CYBER X {release.Version.ToString(3)}.\n\nContinuer ?", "Installer CYBER X", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            {
+                UpdateManager.StartInstall(installer);
+                return;
+            }
+            status.Text = "CYBER X • Installation reportée";
+        }
+        catch (Exception ex)
+        {
+            status.Text = "CYBER X • Erreur de mise à jour";
+            ShowMessage("Impossible de rechercher ou télécharger la mise à jour.\n\n" + ex.Message);
+        }
+    }
+
+    private void ShowRollbackDialog()
+    {
+        var backups = UpdateManager.GetBackups();
+        if (backups.Count == 0)
+        {
+            ShowMessage("Aucune sauvegarde de version n'est disponible sur cet ordinateur.\n\nUne sauvegarde sera créée automatiquement avant la prochaine mise à jour.");
+            return;
+        }
+        using var dialog = new RollbackDialog(backups);
+        if (dialog.ShowDialog(this) == DialogResult.OK && dialog.SelectedFolder is not null)
+        {
+            if (MessageBox.Show(this, "CYBER X va se fermer et restaurer cette sauvegarde. La version actuelle sera elle aussi sauvegardée avant le remplacement.\n\nContinuer ?", "Restaurer une version", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                UpdateManager.StartRestore(dialog.SelectedFolder);
         }
     }
 
@@ -755,7 +824,7 @@ input{flex:1;background:transparent;border:0;outline:0;color:white;font-size:17p
 
             var updatePage = Page(tabs, "Mises à jour");
             AddHeading(updatePage, "MISES À JOUR DE CYBER X", 24, 24);
-            updatePage.Controls.Add(new Label { Text = "Version installée : 0.8.0", ForeColor = Color.Gainsboro, Location = new Point(24, 66), AutoSize = true });
+            updatePage.Controls.Add(new Label { Text = $"Version installée : {UpdateManager.CurrentVersion.ToString(3)}", ForeColor = Color.Gainsboro, Location = new Point(24, 66), AutoSize = true });
             var checkUpdates = new Button { Text = "Rechercher une mise à jour", Location = new Point(24, 104), Size = new Size(230, 38), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
             checkUpdates.Click += (_, _) => { Tag = "CHECK_UPDATES"; DialogResult = DialogResult.Ignore; Close(); };
             updatePage.Controls.Add(checkUpdates);
@@ -798,6 +867,49 @@ input{flex:1;background:transparent;border:0;outline:0;color:white;font-size:17p
         private static void AddHeading(Control p, string text, int x, int y) => p.Controls.Add(new Label { Text = text, ForeColor = Color.FromArgb(255, 95, 115), Font = new Font("Segoe UI", 10, FontStyle.Bold), Location = new Point(x, y), AutoSize = true });
         private static void AddField(Control p, string label, Control input, int x, int y) { p.Controls.Add(new Label { Text = label, ForeColor = Color.Gainsboro, Location = new Point(x, y), AutoSize = true }); input.Location = new Point(x, y + 24); p.Controls.Add(input); }
         private static void AddHint(Control p, string text, int x, int y) => p.Controls.Add(new Label { Text = text, ForeColor = Color.Silver, Location = new Point(x, y), Size = new Size(650, 46) });
+    }
+
+
+    private sealed class UpdateProgressDialog : Form
+    {
+        private readonly ProgressBar bar = new() { Dock = DockStyle.Top, Minimum = 0, Maximum = 100, Height = 24 };
+        private readonly Label label = new() { Dock = DockStyle.Top, Height = 34, Text = "Téléchargement de la mise à jour…", TextAlign = ContentAlignment.MiddleLeft };
+        public UpdateProgressDialog()
+        {
+            Text = "CYBER X • Mise à jour"; Size = new Size(440, 130);
+            FormBorderStyle = FormBorderStyle.FixedDialog; StartPosition = FormStartPosition.CenterParent;
+            MaximizeBox = false; MinimizeBox = false; BackColor = Color.FromArgb(25, 25, 33); ForeColor = Color.White;
+            Padding = new Padding(18); Controls.Add(bar); Controls.Add(label);
+        }
+        public void SetProgress(int value)
+        {
+            if (IsDisposed) return;
+            bar.Value = Math.Clamp(value, 0, 100);
+            label.Text = $"Téléchargement : {bar.Value}%";
+            Application.DoEvents();
+        }
+    }
+
+    private sealed class RollbackDialog : Form
+    {
+        private readonly ListBox list = new() { Dock = DockStyle.Fill, BackColor = Color.FromArgb(35, 35, 44), ForeColor = Color.White };
+        private readonly List<(string Folder, string Version, DateTime Date)> backups;
+        public string? SelectedFolder => list.SelectedIndex >= 0 ? backups[list.SelectedIndex].Folder : null;
+        public RollbackDialog(List<(string Folder, string Version, DateTime Date)> items)
+        {
+            backups = items;
+            Text = "CYBER X • Restaurer une version"; Size = new Size(620, 360);
+            MinimumSize = new Size(500, 280); StartPosition = FormStartPosition.CenterParent;
+            BackColor = Color.FromArgb(25, 25, 33); ForeColor = Color.White;
+            foreach (var item in backups) list.Items.Add($"{item.Version}   —   sauvegarde du {item.Date:g}");
+            if (list.Items.Count > 0) list.SelectedIndex = 0;
+            Controls.Add(list);
+            var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 54, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
+            var restore = new Button { Text = "Restaurer", Width = 110, DialogResult = DialogResult.OK };
+            var cancel = new Button { Text = "Annuler", Width = 100, DialogResult = DialogResult.Cancel };
+            footer.Controls.Add(cancel); footer.Controls.Add(restore); Controls.Add(footer);
+            AcceptButton = restore; CancelButton = cancel;
+        }
     }
 
     private sealed class FavoritesDialog : Form
