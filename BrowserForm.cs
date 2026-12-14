@@ -53,7 +53,12 @@ public sealed class BrowserForm : Form
             if (preferences.ClearHistoryOnExit) { history.Clear(); SaveData(); }
             try { if (Directory.Exists(privateData)) Directory.Delete(privateData, true); } catch { }
         };
-        Shown += async (_, _) => await AddTab("cyberx://home");
+        Shown += async (_, _) =>
+        {
+            await AddTab("cyberx://home");
+            if (UpdateManager.ShouldCheckInBackground())
+                _ = CheckUpdatesAsync(false);
+        };
     }
 
     private void BuildInterface()
@@ -133,17 +138,27 @@ public sealed class BrowserForm : Form
         address.ForeColor = Color.White;
         address.BorderStyle = BorderStyle.FixedSingle;
         address.Font = new Font("Segoe UI", 10F);
+        address.PlaceholderText = "Rechercher ou saisir une adresse…";
         address.Bounds = new Rectangle(8, 8, 600, 36);
         address.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+        address.Enter += (_, _) => address.SelectAll();
         address.KeyDown += (_, e) =>
         {
-            if (e.KeyCode == Keys.Enter) { Navigate(address.Text); e.SuppressKeyPress = true; }
+            if (e.KeyCode == Keys.Enter)
+            {
+                var input = address.Text.Trim();
+                if (!string.IsNullOrWhiteSpace(input)) Navigate(input);
+                e.SuppressKeyPress = true;
+            }
         };
         nav.Resize += (_, _) =>
         {
             int x = 8;
             foreach (var b in new[] { back, forward, refresh, home }) { b.Location = new Point(x, 7); x += 40; }
-            address.Location = new Point(x + 4, 8);
+            // En navigation privée, réserver une vraie zone à gauche pour l'indicateur
+            // afin qu'il ne recouvre jamais les premiers caractères de l'adresse.
+            int addressLeft = x + 4 + (active?.IsPrivate == true ? 82 : 0);
+            address.Location = new Point(addressLeft, 8);
             int rightWidth = bookmark.Width + privateButton.Width + historyButton.Width + 22;
             int available = nav.ClientSize.Width - address.Left - rightWidth - 8;
             // En fenêtre étroite, masquer d'abord le bouton Historique plutôt que
@@ -154,7 +169,7 @@ public sealed class BrowserForm : Form
             bookmark.Location = new Point(address.Right + 5, 7);
             privateButton.Location = new Point(bookmark.Right + 4, 7);
             historyButton.Location = new Point(privateButton.Right + 4, 7);
-            privacyIndicator.Location = new Point(address.Left, 7);
+            privacyIndicator.Location = new Point(x + 4, 7);
         };
         nav.Controls.AddRange(new Control[] { back, forward, refresh, home, address, bookmark, privateButton, historyButton, privacyIndicator });
 
@@ -164,7 +179,7 @@ public sealed class BrowserForm : Form
         status.Dock = DockStyle.Bottom;
         status.Height = 22;
         status.ForeColor = Color.Gray;
-        status.Text = "CYBER X 0.6 • Prêt";
+        status.Text = $"CYBER X {UpdateManager.CurrentVersion.ToString(3)} • Prêt";
         browserHost.Controls.Add(status);
     }
 
@@ -251,7 +266,8 @@ public sealed class BrowserForm : Form
             core.DocumentTitleChanged += (_, _) => UpdateTabTitle(tab);
             core.NavigationStarting += (_, e) =>
             {
-                if (active == tab) address.Text = e.Uri;
+                // NavigateToString utilise une URI data: interne : ne jamais l'afficher dans la barre d'adresse.
+                if (active == tab && !tab.IsHome) address.Text = e.Uri;
                 status.Text = isPrivate ? "CYBER X • Navigation privée" : "CYBER X • Chargement…";
             };
             core.NavigationCompleted += (_, _) =>
@@ -260,6 +276,14 @@ public sealed class BrowserForm : Form
                 if (!isPrivate && view.Source is not null && view.Source.Scheme is "http" or "https")
                     AddHistory(view.Source.ToString(), core.DocumentTitle);
                 if (active == tab) status.Text = isPrivate ? "CYBER X • Session privée (non conservée)" : "CYBER X • Prêt";
+            };
+            // La barre de recherche de la page d'accueil transmet la saisie via WebMessage.
+            core.WebMessageReceived += (_, e) =>
+            {
+                if (tab.IsClosed) return;
+                var searchText = e.TryGetWebMessageAsString();
+                if (!string.IsNullOrWhiteSpace(searchText))
+                    NavigateTab(tab, searchText);
             };
             core.NewWindowRequested += (_, e) =>
             {
@@ -289,7 +313,7 @@ public sealed class BrowserForm : Form
         }
         tab.View.BringToFront();
         status.BringToFront();
-        address.Text = tab.View.Source?.ToString() ?? "cyberx://home";
+        address.Text = tab.IsHome ? "" : (tab.View.Source?.ToString() ?? "");
         status.Text = tab.IsPrivate ? "CYBER X • NAVIGATION PRIVÉE • Historique et cookies de cette session non conservés" : "CYBER X • Prêt";
         address.BackColor = tab.IsPrivate ? Color.FromArgb(45, 35, 55) : Color.FromArgb(39, 39, 49);
         privacyIndicator.Visible = tab.IsPrivate;
@@ -322,13 +346,13 @@ public sealed class BrowserForm : Form
     {
         if (active is null) return;
         var target = ResolveAddress(input);
-        if (target == "cyberx://home") { active.IsHome = true; active.View.NavigateToString(HomeHtml()); }
+        if (target == "cyberx://home") { active.IsHome = true; address.Clear(); active.View.NavigateToString(HomeHtml()); }
         else { active.IsHome = false; active.View.CoreWebView2?.Navigate(target); }
     }
 
     private void NavigateTab(BrowserTab tab, string input)
     {
-        if (input == "cyberx://home") { tab.IsHome = true; tab.View.NavigateToString(HomeHtml()); }
+        if (input == "cyberx://home") { tab.IsHome = true; if (active == tab) address.Clear(); tab.View.NavigateToString(HomeHtml()); }
         else { tab.IsHome = false; tab.View.CoreWebView2?.Navigate(ResolveAddress(input)); }
     }
 
@@ -489,11 +513,75 @@ public sealed class BrowserForm : Form
         }
         else if (Equals(dialog.Tag, "CHECK_UPDATES"))
         {
-            ShowMessage("La recherche manuelle est prête dans l'interface. Pour interroger les versions publiées, il faudra renseigner le propriétaire et le nom du dépôt GitHub lorsque nous le créerons.");
+            _ = CheckUpdatesAsync(true);
         }
         else if (Equals(dialog.Tag, "ROLLBACK"))
         {
-            ShowMessage("La gestion du retour à une version précédente sera activée avec l'installateur et le programme de mise à jour. Aucune ancienne version ne sera remplacée ni supprimée à cette étape.");
+            ShowRollbackDialog();
+        }
+    }
+
+    private async Task CheckUpdatesAsync(bool showUpToDate)
+    {
+        try
+        {
+            status.Text = "CYBER X • Recherche de mises à jour…";
+            var release = await UpdateManager.CheckLatestAsync();
+            UpdateManager.MarkChecked();
+            if (release is null)
+            {
+                if (showUpToDate) ShowMessage("Aucune version stable avec installateur vérifiable n'a été trouvée sur GitHub.");
+                return;
+            }
+
+            if (release.Version <= UpdateManager.CurrentVersion)
+            {
+                if (showUpToDate)
+                    ShowMessage($"CYBER X est à jour.\nVersion installée : {UpdateManager.CurrentVersion.ToString(3)}\nDernière version publiée : {release.Version.ToString(3)}");
+                return;
+            }
+
+            var notes = string.IsNullOrWhiteSpace(release.Notes) ? "Aucune note de version n'a été ajoutée." : release.Notes;
+            var prompt = $"Une nouvelle version de CYBER X est disponible !\n\nVersion actuelle : {UpdateManager.CurrentVersion.ToString(3)}\nNouvelle version : {release.Version.ToString(3)}\nPubliée le : {(release.PublishedAt == DateTime.MinValue ? "Date non précisée" : release.PublishedAt.ToString("dd/MM/yyyy"))}\n\nNotes de version :\n{notes}\n\nVeux-tu télécharger et installer cette mise à jour maintenant ?";
+            if (MessageBox.Show(this, prompt, "Mise à jour CYBER X", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
+            {
+                status.Text = "CYBER X • Mise à jour reportée";
+                return;
+            }
+
+            using var progress = new UpdateProgressDialog();
+            progress.Show(this);
+            var reporter = new Progress<int>(value => progress.SetProgress(value));
+            string installer;
+            try { installer = await UpdateManager.DownloadAndVerifyAsync(release, reporter); }
+            finally { progress.Close(); }
+            if (MessageBox.Show(this, $"Téléchargement terminé et intégrité SHA-256 vérifiée.\n\nLe programme va se fermer pour sauvegarder la version actuelle et lancer l'installation de CYBER X {release.Version.ToString(3)}.\n\nContinuer ?", "Installer CYBER X", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            {
+                UpdateManager.StartInstall(installer);
+                return;
+            }
+            status.Text = "CYBER X • Installation reportée";
+        }
+        catch (Exception ex)
+        {
+            status.Text = "CYBER X • Erreur de mise à jour";
+            ShowMessage("Impossible de rechercher ou télécharger la mise à jour.\n\n" + ex.Message);
+        }
+    }
+
+    private void ShowRollbackDialog()
+    {
+        var backups = UpdateManager.GetBackups();
+        if (backups.Count == 0)
+        {
+            ShowMessage("Aucune sauvegarde de version n'est disponible sur cet ordinateur.\n\nUne sauvegarde sera créée automatiquement avant la prochaine mise à jour.");
+            return;
+        }
+        using var dialog = new RollbackDialog(backups);
+        if (dialog.ShowDialog(this) == DialogResult.OK && dialog.SelectedFolder is not null)
+        {
+            if (MessageBox.Show(this, "CYBER X va se fermer et restaurer cette sauvegarde. La version actuelle sera elle aussi sauvegardée avant le remplacement.\n\nContinuer ?", "Restaurer une version", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                UpdateManager.StartRestore(dialog.SelectedFolder);
         }
     }
 
@@ -609,7 +697,7 @@ input{flex:1;background:transparent;border:0;outline:0;color:white;font-size:17p
 .links{display:flex;gap:14px;justify-content:center;margin-top:32px;flex-wrap:wrap}.links a{color:#ddd;text-decoration:none;background:#24232e;padding:12px 18px;border-radius:9px;border:1px solid #39313a}.links a:hover{border-color:#ff3655}
 .note{color:#777;font-size:12px;margin-top:55px}
 </style></head><body><main><div class="logo">CYBER X</div><div class="sub">YOUR WEB. YOUR RULES.</div>
-<form class="search" onsubmit="event.preventDefault();window.chrome.webview.postMessage(document.getElementById('q').value)"><input id="q" autofocus placeholder="Rechercher ou saisir une adresse…"><button>GO</button></form>
+<form class="search" onsubmit="event.preventDefault();window.chrome.webview.postMessage(document.getElementById('q').value)"><input id="q" placeholder="Rechercher ou saisir une adresse…"><button>GO</button></form>
 <div class="links"><a href="https://www.youtube.com">YouTube</a><a href="https://www.twitch.tv">Twitch</a><a href="https://www.google.com">Google</a><a href="https://www.wikipedia.org">Wikipedia</a></div>
 <div class="note">CYBER X 0.8 • YOUR WEB. YOUR RULES.</div></main></body></html>
 """;
@@ -755,7 +843,7 @@ input{flex:1;background:transparent;border:0;outline:0;color:white;font-size:17p
 
             var updatePage = Page(tabs, "Mises à jour");
             AddHeading(updatePage, "MISES À JOUR DE CYBER X", 24, 24);
-            updatePage.Controls.Add(new Label { Text = "Version installée : 0.8.0", ForeColor = Color.Gainsboro, Location = new Point(24, 66), AutoSize = true });
+            updatePage.Controls.Add(new Label { Text = $"Version installée : {UpdateManager.CurrentVersion.ToString(3)}", ForeColor = Color.Gainsboro, Location = new Point(24, 66), AutoSize = true });
             var checkUpdates = new Button { Text = "Rechercher une mise à jour", Location = new Point(24, 104), Size = new Size(230, 38), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
             checkUpdates.Click += (_, _) => { Tag = "CHECK_UPDATES"; DialogResult = DialogResult.Ignore; Close(); };
             updatePage.Controls.Add(checkUpdates);
@@ -798,6 +886,49 @@ input{flex:1;background:transparent;border:0;outline:0;color:white;font-size:17p
         private static void AddHeading(Control p, string text, int x, int y) => p.Controls.Add(new Label { Text = text, ForeColor = Color.FromArgb(255, 95, 115), Font = new Font("Segoe UI", 10, FontStyle.Bold), Location = new Point(x, y), AutoSize = true });
         private static void AddField(Control p, string label, Control input, int x, int y) { p.Controls.Add(new Label { Text = label, ForeColor = Color.Gainsboro, Location = new Point(x, y), AutoSize = true }); input.Location = new Point(x, y + 24); p.Controls.Add(input); }
         private static void AddHint(Control p, string text, int x, int y) => p.Controls.Add(new Label { Text = text, ForeColor = Color.Silver, Location = new Point(x, y), Size = new Size(650, 46) });
+    }
+
+
+    private sealed class UpdateProgressDialog : Form
+    {
+        private readonly ProgressBar bar = new() { Dock = DockStyle.Top, Minimum = 0, Maximum = 100, Height = 24 };
+        private readonly Label label = new() { Dock = DockStyle.Top, Height = 34, Text = "Téléchargement de la mise à jour…", TextAlign = ContentAlignment.MiddleLeft };
+        public UpdateProgressDialog()
+        {
+            Text = "CYBER X • Mise à jour"; Size = new Size(440, 130);
+            FormBorderStyle = FormBorderStyle.FixedDialog; StartPosition = FormStartPosition.CenterParent;
+            MaximizeBox = false; MinimizeBox = false; BackColor = Color.FromArgb(25, 25, 33); ForeColor = Color.White;
+            Padding = new Padding(18); Controls.Add(bar); Controls.Add(label);
+        }
+        public void SetProgress(int value)
+        {
+            if (IsDisposed) return;
+            bar.Value = Math.Clamp(value, 0, 100);
+            label.Text = $"Téléchargement : {bar.Value}%";
+            Application.DoEvents();
+        }
+    }
+
+    private sealed class RollbackDialog : Form
+    {
+        private readonly ListBox list = new() { Dock = DockStyle.Fill, BackColor = Color.FromArgb(35, 35, 44), ForeColor = Color.White };
+        private readonly List<(string Folder, string Version, DateTime Date)> backups;
+        public string? SelectedFolder => list.SelectedIndex >= 0 ? backups[list.SelectedIndex].Folder : null;
+        public RollbackDialog(List<(string Folder, string Version, DateTime Date)> items)
+        {
+            backups = items;
+            Text = "CYBER X • Restaurer une version"; Size = new Size(620, 360);
+            MinimumSize = new Size(500, 280); StartPosition = FormStartPosition.CenterParent;
+            BackColor = Color.FromArgb(25, 25, 33); ForeColor = Color.White;
+            foreach (var item in backups) list.Items.Add($"{item.Version}   —   sauvegarde du {item.Date:g}");
+            if (list.Items.Count > 0) list.SelectedIndex = 0;
+            Controls.Add(list);
+            var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 54, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
+            var restore = new Button { Text = "Restaurer", Width = 110, DialogResult = DialogResult.OK };
+            var cancel = new Button { Text = "Annuler", Width = 100, DialogResult = DialogResult.Cancel };
+            footer.Controls.Add(cancel); footer.Controls.Add(restore); Controls.Add(footer);
+            AcceptButton = restore; CancelButton = cancel;
+        }
     }
 
     private sealed class FavoritesDialog : Form
