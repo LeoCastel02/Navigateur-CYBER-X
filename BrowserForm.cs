@@ -138,11 +138,18 @@ public sealed class BrowserForm : Form
         address.ForeColor = Color.White;
         address.BorderStyle = BorderStyle.FixedSingle;
         address.Font = new Font("Segoe UI", 10F);
+        address.PlaceholderText = "Rechercher ou saisir une adresse…";
         address.Bounds = new Rectangle(8, 8, 600, 36);
         address.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+        address.Enter += (_, _) => address.SelectAll();
         address.KeyDown += (_, e) =>
         {
-            if (e.KeyCode == Keys.Enter) { Navigate(address.Text); e.SuppressKeyPress = true; }
+            if (e.KeyCode == Keys.Enter)
+            {
+                var input = address.Text.Trim();
+                if (!string.IsNullOrWhiteSpace(input)) Navigate(input);
+                e.SuppressKeyPress = true;
+            }
         };
         nav.Resize += (_, _) =>
         {
@@ -302,7 +309,7 @@ public sealed class BrowserForm : Form
         }
         tab.View.BringToFront();
         status.BringToFront();
-        address.Text = tab.View.Source?.ToString() ?? "cyberx://home";
+        address.Text = tab.IsHome ? "" : (tab.View.Source?.ToString() ?? "");
         status.Text = tab.IsPrivate ? "CYBER X • NAVIGATION PRIVÉE • Historique et cookies de cette session non conservés" : "CYBER X • Prêt";
         address.BackColor = tab.IsPrivate ? Color.FromArgb(45, 35, 55) : Color.FromArgb(39, 39, 49);
         privacyIndicator.Visible = tab.IsPrivate;
@@ -335,13 +342,13 @@ public sealed class BrowserForm : Form
     {
         if (active is null) return;
         var target = ResolveAddress(input);
-        if (target == "cyberx://home") { active.IsHome = true; active.View.NavigateToString(HomeHtml()); }
+        if (target == "cyberx://home") { active.IsHome = true; address.Clear(); active.View.NavigateToString(HomeHtml()); }
         else { active.IsHome = false; active.View.CoreWebView2?.Navigate(target); }
     }
 
     private void NavigateTab(BrowserTab tab, string input)
     {
-        if (input == "cyberx://home") { tab.IsHome = true; tab.View.NavigateToString(HomeHtml()); }
+        if (input == "cyberx://home") { tab.IsHome = true; if (active == tab) address.Clear(); tab.View.NavigateToString(HomeHtml()); }
         else { tab.IsHome = false; tab.View.CoreWebView2?.Navigate(ResolveAddress(input)); }
     }
 
