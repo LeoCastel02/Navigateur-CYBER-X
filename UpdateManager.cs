@@ -238,3 +238,4 @@ try {
  [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'CYBER X - Mise à jour', 'OK', 'Error') | Out-Null
 }
 ";
+}
