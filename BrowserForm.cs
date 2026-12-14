@@ -261,11 +261,37 @@ public sealed class BrowserForm : Form
             await view.EnsureCoreWebView2Async(environment);
             var core = view.CoreWebView2;
             core.Settings.AreDefaultContextMenusEnabled = true;
-            core.Settings.AreDevToolsEnabled = true;
+            core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
+            core.PermissionRequested += (_, e) =>
+            {
+                var permissionName = e.PermissionKind switch
+                {
+                    CoreWebView2PermissionKind.Camera => "la caméra",
+                    CoreWebView2PermissionKind.Microphone => "le microphone",
+                    CoreWebView2PermissionKind.Geolocation => "la localisation",
+                    CoreWebView2PermissionKind.Notifications => "les notifications",
+                    _ => "cette autorisation"
+                };
+                var answer = MessageBox.Show(this,
+                    $"Le site {new Uri(e.Uri).Host} demande l'accès à {permissionName}.\\n\\nAutoriser uniquement si tu fais confiance à ce site ?",
+                    "CYBER X • Autorisation du site", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                e.State = answer == DialogResult.Yes
+                    ? CoreWebView2PermissionState.Allow
+                    : CoreWebView2PermissionState.Deny;
+            };
             core.DocumentTitleChanged += (_, _) => UpdateTabTitle(tab);
             core.NavigationStarting += (_, e) =>
             {
+                // Seules les pages web HTTP(S) et la page d'accueil interne sont autorisées.
+                if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var navigationUri) ||
+                    (navigationUri.Scheme != Uri.UriSchemeHttp && navigationUri.Scheme != Uri.UriSchemeHttps &&
+                     !(tab.IsHome && navigationUri.Scheme == "data")))
+                {
+                    e.Cancel = true;
+                    status.Text = "Navigation bloquée : protocole non autorisé";
+                    return;
+                }
                 // NavigateToString utilise une URI data: interne : ne jamais l'afficher dans la barre d'adresse.
                 if (active == tab && !tab.IsHome) address.Text = e.Uri;
                 status.Text = isPrivate ? "CYBER X • Navigation privée" : "CYBER X • Chargement…";
@@ -280,7 +306,9 @@ public sealed class BrowserForm : Form
             // La barre de recherche de la page d'accueil transmet la saisie via WebMessage.
             core.WebMessageReceived += (_, e) =>
             {
-                if (tab.IsClosed) return;
+                // Les messages ne sont acceptés que depuis la page d'accueil interne.
+                if (tab.IsClosed || !tab.IsHome) return;
+                if (!Uri.TryCreate(e.Source, UriKind.Absolute, out var sourceUri) || sourceUri.Scheme != "data") return;
                 var searchText = e.TryGetWebMessageAsString();
                 if (!string.IsNullOrWhiteSpace(searchText))
                     NavigateTab(tab, searchText);
@@ -347,13 +375,27 @@ public sealed class BrowserForm : Form
         if (active is null) return;
         var target = ResolveAddress(input);
         if (target == "cyberx://home") { active.IsHome = true; address.Clear(); active.View.NavigateToString(HomeHtml()); }
-        else { active.IsHome = false; active.View.CoreWebView2?.Navigate(target); }
+        else
+        {
+            if (target.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                MessageBox.Show(this, "Cette connexion HTTP n'est pas chiffrée. Les données échangées peuvent être interceptées.\\n\\nContinuer quand même ?",
+                    "CYBER X • Connexion non sécurisée", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            active.IsHome = false; active.View.CoreWebView2?.Navigate(target);
+        }
     }
 
     private void NavigateTab(BrowserTab tab, string input)
     {
         if (input == "cyberx://home") { tab.IsHome = true; if (active == tab) address.Clear(); tab.View.NavigateToString(HomeHtml()); }
-        else { tab.IsHome = false; tab.View.CoreWebView2?.Navigate(ResolveAddress(input)); }
+        else
+        {
+            var target = ResolveAddress(input);
+            if (target == "cyberx://home") { tab.IsHome = true; tab.View.NavigateToString(HomeHtml()); return; }
+            if (target.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                MessageBox.Show(this, "Cette connexion HTTP n'est pas chiffrée. Les données échangées peuvent être interceptées.\\n\\nContinuer quand même ?",
+                    "CYBER X • Connexion non sécurisée", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            tab.IsHome = false; tab.View.CoreWebView2?.Navigate(target);
+        }
     }
 
     private string ResolveAddress(string input)
@@ -373,8 +415,16 @@ public sealed class BrowserForm : Form
                 _ => "https://www.google.com/search?q=" + query
             };
         }
-        if (!value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !value.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-            value = "https://" + value;
+        if (value.Contains("://", StringComparison.Ordinal))
+        {
+            if (!Uri.TryCreate(value, UriKind.Absolute, out var suppliedUri) ||
+                (suppliedUri.Scheme != Uri.UriSchemeHttp && suppliedUri.Scheme != Uri.UriSchemeHttps))
+            {
+                ShowMessage("Pour ta sécurité, CYBER X n'autorise que les adresses web HTTP ou HTTPS.");
+                return "cyberx://home";
+            }
+        }
+        else value = "https://" + value;
         return value;
     }
 
@@ -448,6 +498,14 @@ public sealed class BrowserForm : Form
 
     private void HandleDownload(CoreWebView2DownloadStartingEventArgs e)
     {
+        var sourceHost = Uri.TryCreate(e.DownloadOperation.Uri, UriKind.Absolute, out var downloadUri) ? downloadUri.Host : "site inconnu";
+        if (MessageBox.Show(this,
+            $"Le site {sourceHost} souhaite télécharger un fichier.\\n\\nN'ouvre jamais un fichier inattendu ou provenant d'un site douteux. Continuer ?",
+            "CYBER X • Confirmation du téléchargement", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+        {
+            e.Cancel = true;
+            return;
+        }
         var suggested = Path.GetFileName(e.ResultFilePath);
         var downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
         Directory.CreateDirectory(downloads);
