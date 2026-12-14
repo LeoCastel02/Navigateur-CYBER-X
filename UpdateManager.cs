@@ -54,7 +54,8 @@ internal static class UpdateManager
                 !assetName.Contains("Setup", StringComparison.OrdinalIgnoreCase)) continue;
 
             var digest = asset.TryGetProperty("digest", out var digestElement) ? digestElement.GetString() ?? "" : "";
-            if (!digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ||
+                !Regex.IsMatch(digest["sha256:".Length..], @"\\A[0-9a-fA-F]{64}\\z")) continue;
             var url = asset.GetProperty("browser_download_url").GetString() ?? "";
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Host != "github.com") continue;
 
