@@ -1,0 +1,900 @@
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+using System.Text.Json;
+
+namespace CyberX;
+
+public sealed class BrowserForm : Form
+{
+    private readonly FlowLayoutPanel tabStrip = new();
+    private readonly TextBox address = new();
+    private readonly Panel browserHost = new();
+    private readonly Label status = new();
+    private readonly List<BrowserTab> pages = new();
+    private readonly string dataRoot = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CyberX");
+    private readonly string normalData;
+    private readonly string privateData;
+    private List<Favorite> favorites = new();
+    private List<HistoryEntry> history = new();
+    private BrowserPreferences preferences = new();
+    private Label privacyIndicator = new();
+    private Button sidebarToggleButton = new();
+    private BrowserTab? active;
+    private CoreWebView2Environment? normalEnvironment;
+    private CoreWebView2Environment? privateEnvironment;
+    private readonly Color background = Color.FromArgb(15, 15, 20);
+    private readonly Color panel = Color.FromArgb(25, 25, 33);
+    private readonly Color accent = Color.FromArgb(255, 55, 75);
+
+    public BrowserForm()
+    {
+        normalData = Path.Combine(dataRoot, "Profile");
+        privateData = Path.Combine(dataRoot, "PrivateSession");
+        Directory.CreateDirectory(dataRoot);
+        LoadData();
+        Text = "CYBER X";
+        // Fenêtre volontairement redimensionnable, y compris sur les petits écrans.
+        MinimumSize = new Size(720, 450);
+        var work = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1366, 768);
+        Size = new Size(Math.Min(1420, Math.Max(720, work.Width - 80)),
+                        Math.Min(900, Math.Max(450, work.Height - 80)));
+        BackColor = background;
+        ForeColor = Color.White;
+        Font = new Font("Segoe UI", 9F);
+        StartPosition = FormStartPosition.CenterScreen;
+        KeyPreview = true;
+        BuildInterface();
+        ApplyPreferences();
+        KeyDown += HandleShortcuts;
+        FormClosing += (_, _) =>
+        {
+            foreach (var page in pages) page.View.Dispose();
+            if (preferences.ClearHistoryOnExit) { history.Clear(); SaveData(); }
+            try { if (Directory.Exists(privateData)) Directory.Delete(privateData, true); } catch { }
+        };
+        Shown += async (_, _) => await AddTab("cyberx://home");
+    }
+
+    private void BuildInterface()
+    {
+        var root = new TableLayoutPanel { Name = "cyberx-root", Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = background };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 62));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        Controls.Add(root);
+
+        var sidebar = new Panel { Name = "cyberx-sidebar", Dock = DockStyle.Fill, BackColor = Color.FromArgb(19, 19, 26) };
+        root.Controls.Add(sidebar, 0, 0);
+        sidebar.Controls.Add(new Label { Name = "cyberx-logo", Text = "X", ForeColor = accent, Font = new Font("Segoe UI", 22, FontStyle.Bold), TextAlign = ContentAlignment.MiddleCenter, Dock = DockStyle.Top, Height = 62 });
+        AddSideButton(sidebar, "⌂", "Accueil", 82, () => Navigate("cyberx://home"));
+        AddSideButton(sidebar, "★", "Favoris", 136, ShowFavorites);
+        AddSideButton(sidebar, "◷", "Historique", 190, ShowHistory);
+        AddSideButton(sidebar, "↓", "Téléchargements", 244, ShowDownloadsFolder);
+        AddSideButton(sidebar, "⚙", "Paramètres", 298, ShowSettings);
+
+        var main = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4, ColumnCount = 1, BackColor = background };
+        main.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        main.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+        main.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+        main.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.Controls.Add(main, 1, 0);
+
+        tabStrip.Dock = DockStyle.Fill;
+        tabStrip.WrapContents = false;
+        tabStrip.AutoScroll = true;
+        tabStrip.FlowDirection = FlowDirection.LeftToRight;
+        tabStrip.BackColor = panel;
+        tabStrip.Padding = new Padding(8, 8, 0, 0);
+        main.Controls.Add(tabStrip, 0, 0);
+
+        // Le contrôle de la barre latérale reste accessible même lorsqu'elle est masquée.
+        var sidebarToggleBar = new Panel { Dock = DockStyle.Fill, BackColor = panel, Padding = new Padding(8, 1, 0, 1) };
+        sidebarToggleButton = new Button
+        {
+            Name = "cyberx-sidebar-toggle", Text = "◀ Masquer la barre latérale",
+            Size = new Size(205, 28), Location = new Point(8, 1),
+            FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(39, 39, 49),
+            ForeColor = Color.White, Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+            Cursor = Cursors.Hand
+        };
+        sidebarToggleButton.FlatAppearance.BorderSize = 0;
+        sidebarToggleButton.Click += (_, _) => ToggleSidebar();
+        sidebarToggleBar.Controls.Add(sidebarToggleButton);
+        main.Controls.Add(sidebarToggleBar, 0, 1);
+
+        var plus = MakeButton("+", 38);
+        plus.Font = new Font("Segoe UI", 16, FontStyle.Bold);
+        plus.Location = new Point(8, 7);
+        plus.Click += async (_, _) => await AddTab("cyberx://home");
+        tabStrip.Controls.Add(plus);
+
+        var nav = new Panel { Dock = DockStyle.Fill, BackColor = panel, Padding = new Padding(8) };
+        main.Controls.Add(nav, 0, 2);
+
+        var back = MakeButton("‹", 38); back.Click += (_, _) => active?.View.CoreWebView2?.GoBack();
+        var forward = MakeButton("›", 38); forward.Click += (_, _) => active?.View.CoreWebView2?.GoForward();
+        var refresh = MakeButton("⟳", 38); refresh.Click += (_, _) => active?.View.CoreWebView2?.Reload();
+        var home = MakeButton("⌂", 38); home.Click += (_, _) => Navigate("cyberx://home");
+        var bookmark = MakeButton("☆", 38); bookmark.Click += (_, _) => AddFavorite();
+        var privateButton = MakeButton("🕶", 42); privateButton.Click += async (_, _) => await AddTab("cyberx://home", true);
+        var historyButton = MakeButton("◷", 38); historyButton.Click += (_, _) => ShowHistory();
+        privacyIndicator = new Label
+        {
+            Text = "● PRIVÉ",
+            ForeColor = Color.FromArgb(220, 170, 255),
+            BackColor = Color.FromArgb(65, 35, 83),
+            TextAlign = ContentAlignment.MiddleCenter,
+            Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+            Size = new Size(72, 30),
+            Visible = false
+        };
+
+        address.BackColor = Color.FromArgb(39, 39, 49);
+        address.ForeColor = Color.White;
+        address.BorderStyle = BorderStyle.FixedSingle;
+        address.Font = new Font("Segoe UI", 10F);
+        address.Bounds = new Rectangle(8, 8, 600, 36);
+        address.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+        address.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter) { Navigate(address.Text); e.SuppressKeyPress = true; }
+        };
+        nav.Resize += (_, _) =>
+        {
+            int x = 8;
+            foreach (var b in new[] { back, forward, refresh, home }) { b.Location = new Point(x, 7); x += 40; }
+            address.Location = new Point(x + 4, 8);
+            int rightWidth = bookmark.Width + privateButton.Width + historyButton.Width + 22;
+            int available = nav.ClientSize.Width - address.Left - rightWidth - 8;
+            // En fenêtre étroite, masquer d'abord le bouton Historique plutôt que
+            // laisser les commandes se chevaucher ou sortir de la barre.
+            historyButton.Visible = available >= 105;
+            if (!historyButton.Visible) rightWidth -= historyButton.Width + 4;
+            address.Width = Math.Max(80, nav.ClientSize.Width - address.Left - rightWidth - 8);
+            bookmark.Location = new Point(address.Right + 5, 7);
+            privateButton.Location = new Point(bookmark.Right + 4, 7);
+            historyButton.Location = new Point(privateButton.Right + 4, 7);
+            privacyIndicator.Location = new Point(address.Left, 7);
+        };
+        nav.Controls.AddRange(new Control[] { back, forward, refresh, home, address, bookmark, privateButton, historyButton, privacyIndicator });
+
+        browserHost.Dock = DockStyle.Fill;
+        browserHost.BackColor = background;
+        main.Controls.Add(browserHost, 0, 3);
+        status.Dock = DockStyle.Bottom;
+        status.Height = 22;
+        status.ForeColor = Color.Gray;
+        status.Text = "CYBER X 0.6 • Prêt";
+        browserHost.Controls.Add(status);
+    }
+
+    private void ToggleSidebar()
+    {
+        preferences.ShowSidebar = !preferences.ShowSidebar;
+        var root = ControlsRecursive(this).OfType<TableLayoutPanel>().FirstOrDefault(c => c.Name == "cyberx-root");
+        var sidebar = ControlsRecursive(this).FirstOrDefault(c => c.Name == "cyberx-sidebar");
+        if (root is not null) root.ColumnStyles[0].Width = preferences.ShowSidebar ? 62 : 0;
+        if (sidebar is not null) sidebar.Visible = preferences.ShowSidebar;
+        UpdateSidebarToggleButton();
+        SaveData();
+    }
+
+    private void UpdateSidebarToggleButton()
+    {
+        if (sidebarToggleButton is null || sidebarToggleButton.IsDisposed) return;
+        sidebarToggleButton.Text = preferences.ShowSidebar ? "◀ Masquer la barre latérale" : "▶ Afficher la barre latérale";
+        sidebarToggleButton.AccessibleName = preferences.ShowSidebar ? "Masquer la barre latérale" : "Afficher la barre latérale";
+    }
+
+    private void AddSideButton(Control parent, string glyph, string tip, int top, Action action)
+    {
+        var button = new Button
+        {
+            Text = glyph, Tag = tip, Bounds = new Rectangle(8, top, 46, 46),
+            FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(29, 29, 39),
+            ForeColor = Color.White, Font = new Font("Segoe UI Symbol", 17),
+            Cursor = Cursors.Hand
+        };
+        button.FlatAppearance.BorderSize = 0;
+        button.Click += (_, _) => action();
+        new ToolTip().SetToolTip(button, tip);
+        parent.Controls.Add(button);
+    }
+
+    private Button MakeButton(string text, int width) => new()
+    {
+        Text = text, Width = width, Height = 36, FlatStyle = FlatStyle.Flat,
+        BackColor = Color.FromArgb(39, 39, 49), ForeColor = Color.White,
+        Font = new Font("Segoe UI", 14), Cursor = Cursors.Hand
+    };
+
+    private async Task AddTab(string target, bool isPrivate = false)
+    {
+        var view = new WebView2 { Dock = DockStyle.Fill, Visible = false };
+        browserHost.Controls.Add(view);
+        var tab = new BrowserTab(view, isPrivate);
+        pages.Add(tab);
+
+        var chip = new Panel
+        {
+            Width = preferences.TabWidth, Height = 32,
+            BackColor = isPrivate ? Color.FromArgb(66, 38, 86) : Color.FromArgb(35, 35, 44),
+            Margin = new Padding(0, 0, 6, 0)
+        };
+        var title = new Label
+        {
+            Text = isPrivate ? "◉ PRIVÉ • Nouvel onglet" : "Nouvel onglet",
+            ForeColor = isPrivate ? Color.FromArgb(232, 198, 255) : Color.White,
+            AutoEllipsis = true, Location = new Point(8, 5), Size = new Size(140, 22), Cursor = Cursors.Hand
+        };
+        var close = new Label { Text = "×", ForeColor = Color.Silver, Font = new Font("Segoe UI", 13), TextAlign = ContentAlignment.MiddleCenter, Location = new Point(151, 2), Size = new Size(27, 27), Cursor = Cursors.Hand };
+        title.Click += (_, _) => ActivateTab(tab);
+        chip.Click += (_, _) => ActivateTab(tab);
+        close.Click += (_, _) => CloseTab(tab);
+        chip.Controls.Add(title);
+        chip.Controls.Add(close);
+        tab.Chip = chip;
+        tab.TitleLabel = title;
+        tabStrip.Controls.Add(chip);
+        ActivateTab(tab);
+
+        try
+        {
+            var environment = isPrivate
+                ? (privateEnvironment ??= await CoreWebView2Environment.CreateAsync(null, privateData))
+                : (normalEnvironment ??= await CoreWebView2Environment.CreateAsync(null, normalData));
+            await view.EnsureCoreWebView2Async(environment);
+            var core = view.CoreWebView2;
+            core.Settings.AreDefaultContextMenusEnabled = true;
+            core.Settings.AreDevToolsEnabled = true;
+            core.Settings.IsStatusBarEnabled = false;
+            core.DocumentTitleChanged += (_, _) => UpdateTabTitle(tab);
+            core.NavigationStarting += (_, e) =>
+            {
+                if (active == tab) address.Text = e.Uri;
+                status.Text = isPrivate ? "CYBER X • Navigation privée" : "CYBER X • Chargement…";
+            };
+            core.NavigationCompleted += (_, _) =>
+            {
+                UpdateTabTitle(tab);
+                if (!isPrivate && view.Source is not null && view.Source.Scheme is "http" or "https")
+                    AddHistory(view.Source.ToString(), core.DocumentTitle);
+                if (active == tab) status.Text = isPrivate ? "CYBER X • Session privée (non conservée)" : "CYBER X • Prêt";
+            };
+            core.NewWindowRequested += (_, e) =>
+            {
+                e.Handled = true;
+                _ = AddTab(string.IsNullOrWhiteSpace(e.Uri) ? "cyberx://home" : e.Uri, isPrivate);
+            };
+            core.DownloadStarting += (_, e) => HandleDownload(e);
+            NavigateTab(tab, target);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Le moteur WebView2 n'a pas pu démarrer.\nVérifie que Microsoft Edge WebView2 Runtime est installé.\n\n" + ex.Message,
+                "CYBER X - Erreur moteur", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ActivateTab(BrowserTab tab)
+    {
+        if (tab.IsClosed) return;
+        active = tab;
+        foreach (var page in pages)
+        {
+            page.View.Visible = page == tab;
+            page.Chip.BackColor = page == tab
+                ? (page.IsPrivate ? Color.FromArgb(93, 48, 120) : Color.FromArgb(68, 28, 39))
+                : (page.IsPrivate ? Color.FromArgb(53, 34, 67) : Color.FromArgb(35, 35, 44));
+        }
+        tab.View.BringToFront();
+        status.BringToFront();
+        address.Text = tab.View.Source?.ToString() ?? "cyberx://home";
+        status.Text = tab.IsPrivate ? "CYBER X • NAVIGATION PRIVÉE • Historique et cookies de cette session non conservés" : "CYBER X • Prêt";
+        address.BackColor = tab.IsPrivate ? Color.FromArgb(45, 35, 55) : Color.FromArgb(39, 39, 49);
+        privacyIndicator.Visible = tab.IsPrivate;
+        privacyIndicator.BringToFront();
+        if (tab.IsPrivate) address.ForeColor = Color.FromArgb(235, 210, 255);
+        else address.ForeColor = Color.White;
+    }
+
+    private async void CloseTab(BrowserTab tab)
+    {
+        if (tab.IsClosed) return;
+        tab.IsClosed = true;
+        int index = pages.IndexOf(tab);
+        pages.Remove(tab);
+        tabStrip.Controls.Remove(tab.Chip);
+        browserHost.Controls.Remove(tab.View);
+        tab.View.Dispose();
+        if (pages.Count == 0) await AddTab("cyberx://home");
+        else ActivateTab(pages[Math.Clamp(index - 1, 0, pages.Count - 1)]);
+    }
+
+    private void UpdateTabTitle(BrowserTab tab)
+    {
+        var title = tab.View.CoreWebView2?.DocumentTitle;
+        if (!string.IsNullOrWhiteSpace(title))
+            tab.TitleLabel.Text = title.Length > 20 ? title[..20] + "…" : title;
+    }
+
+    private void Navigate(string input)
+    {
+        if (active is null) return;
+        var target = ResolveAddress(input);
+        if (target == "cyberx://home") { active.IsHome = true; active.View.NavigateToString(HomeHtml()); }
+        else { active.IsHome = false; active.View.CoreWebView2?.Navigate(target); }
+    }
+
+    private void NavigateTab(BrowserTab tab, string input)
+    {
+        if (input == "cyberx://home") { tab.IsHome = true; tab.View.NavigateToString(HomeHtml()); }
+        else { tab.IsHome = false; tab.View.CoreWebView2?.Navigate(ResolveAddress(input)); }
+    }
+
+    private string ResolveAddress(string input)
+    {
+        var value = input.Trim();
+        if (value.Equals("cyberx://home", StringComparison.OrdinalIgnoreCase)) return "cyberx://home";
+        if (value.Length == 0) return "cyberx://home";
+        if (value.Contains(' ') || (!value.Contains('.') && !value.StartsWith("localhost", StringComparison.OrdinalIgnoreCase)))
+        {
+            var query = Uri.EscapeDataString(value);
+            return preferences.SearchEngine switch
+            {
+                "Bing" => "https://www.bing.com/search?q=" + query,
+                "DuckDuckGo" => "https://duckduckgo.com/?q=" + query,
+                "Brave Search" => "https://search.brave.com/search?q=" + query,
+                "Qwant" => "https://www.qwant.com/?q=" + query,
+                _ => "https://www.google.com/search?q=" + query
+            };
+        }
+        if (!value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !value.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            value = "https://" + value;
+        return value;
+    }
+
+    private void HandleShortcuts(object? sender, KeyEventArgs e)
+    {
+        if (e.Control && e.KeyCode == Keys.T) { _ = AddTab("cyberx://home"); e.SuppressKeyPress = true; }
+        else if (e.Control && e.KeyCode == Keys.W) { if (active is not null) CloseTab(active); e.SuppressKeyPress = true; }
+        else if (e.Control && e.KeyCode == Keys.L) { address.Focus(); address.SelectAll(); e.SuppressKeyPress = true; }
+        else if (e.Control && e.KeyCode == Keys.R) { active?.View.CoreWebView2?.Reload(); e.SuppressKeyPress = true; }
+        else if (e.Control && e.KeyCode == Keys.D) { AddFavorite(); e.SuppressKeyPress = true; }
+        else if (e.Control && e.KeyCode == Keys.H) { ShowHistory(); e.SuppressKeyPress = true; }
+        else if (e.Control && e.KeyCode == Keys.J) { ShowDownloadsFolder(); e.SuppressKeyPress = true; }
+        else if (e.Control && e.Shift && e.KeyCode == Keys.N) { _ = AddTab("cyberx://home", true); e.SuppressKeyPress = true; }
+        else if (e.Alt && e.KeyCode == Keys.Left) { active?.View.CoreWebView2?.GoBack(); e.SuppressKeyPress = true; }
+        else if (e.Alt && e.KeyCode == Keys.Right) { active?.View.CoreWebView2?.GoForward(); e.SuppressKeyPress = true; }
+    }
+
+    private void AddFavorite()
+    {
+        if (active is null || active.IsPrivate) { ShowMessage("Les favoris ne sont pas enregistrés depuis une fenêtre privée."); return; }
+        var url = active.View.Source?.ToString();
+        if (string.IsNullOrWhiteSpace(url) || !url.StartsWith("http")) { ShowMessage("Ouvre d'abord une page web à ajouter aux favoris."); return; }
+        var name = active.View.CoreWebView2?.DocumentTitle;
+        using var dialog = new FavoriteDialog(name ?? url, url);
+        if (dialog.ShowDialog(this) == DialogResult.OK)
+        {
+            favorites.RemoveAll(f => f.Url == url);
+            favorites.Add(new Favorite(dialog.FavoriteName, url));
+            SaveData();
+            status.Text = "Favori enregistré";
+        }
+    }
+
+    private void ShowFavorites()
+    {
+        using var dialog = new FavoritesDialog(favorites);
+        var result = dialog.ShowDialog(this);
+        if (dialog.DeleteIndex >= 0 && dialog.DeleteIndex < favorites.Count)
+        {
+            favorites.RemoveAt(dialog.DeleteIndex);
+            SaveData();
+            status.Text = "Favori supprimé";
+        }
+        else if (result == DialogResult.OK && dialog.SelectedIndex >= 0 && dialog.SelectedIndex < favorites.Count)
+            Navigate(favorites[dialog.SelectedIndex].Url);
+    }
+
+    private void ShowHistory()
+    {
+        using var dialog = new ListDialog("Historique", history.AsEnumerable().Reverse().Select(h => $"{h.Date:g}  —  {h.Title}  —  {h.Url}").ToList(), true, true);
+        var result = dialog.ShowDialog(this);
+        if (dialog.ClearRequested)
+        {
+            history.Clear();
+            SaveData();
+        }
+        else if (result == DialogResult.OK && dialog.SelectedIndex >= 0)
+        {
+            var ordered = history.AsEnumerable().Reverse().ToList();
+            if (dialog.SelectedIndex < ordered.Count) Navigate(ordered[dialog.SelectedIndex].Url);
+        }
+    }
+
+    private void AddHistory(string url, string? title)
+    {
+        if (string.IsNullOrWhiteSpace(url) || url.StartsWith("about:")) return;
+        history.Add(new HistoryEntry(DateTime.Now, title ?? url, url));
+        if (history.Count > 1500) history.RemoveRange(0, history.Count - 1500);
+        SaveData();
+    }
+
+    private void HandleDownload(CoreWebView2DownloadStartingEventArgs e)
+    {
+        var suggested = Path.GetFileName(e.ResultFilePath);
+        var downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        Directory.CreateDirectory(downloads);
+        var destination = Path.Combine(downloads, string.IsNullOrWhiteSpace(suggested) ? "telechargement" : suggested);
+        if (preferences.AskBeforeDownloads)
+        {
+            using var dialog = new SaveFileDialog
+            {
+                FileName = Path.GetFileName(destination),
+                InitialDirectory = downloads,
+                Title = "Télécharger avec CYBER X"
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK) { e.Cancel = true; return; }
+            destination = dialog.FileName;
+        }
+        e.ResultFilePath = destination;
+        e.Handled = true;
+        status.Text = "Téléchargement : " + Path.GetFileName(destination);
+        e.DownloadOperation.StateChanged += (_, _) =>
+        {
+            if (e.DownloadOperation.State == CoreWebView2DownloadState.Completed)
+                BeginInvoke(new Action(() => status.Text = "Téléchargement terminé : " + Path.GetFileName(destination)));
+            else if (e.DownloadOperation.State == CoreWebView2DownloadState.Interrupted)
+                BeginInvoke(new Action(() => status.Text = "Téléchargement interrompu"));
+        };
+    }
+
+    private void ShowDownloadsFolder()
+    {
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        Directory.CreateDirectory(folder);
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", folder) { UseShellExecute = true });
+    }
+
+    private void ShowSettings()
+    {
+        using var dialog = new SettingsDialog(preferences);
+        if (dialog.ShowDialog(this) == DialogResult.OK)
+        {
+            preferences = dialog.Result;
+            // L'image importée est copiée dans le profil CYBER X pour rester disponible
+            // même si le fichier original est déplacé ou supprimé.
+            if (!string.IsNullOrWhiteSpace(preferences.HomeBackgroundPath) && File.Exists(preferences.HomeBackgroundPath))
+            {
+                var ext = Path.GetExtension(preferences.HomeBackgroundPath).ToLowerInvariant();
+                if (new[] { ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif" }.Contains(ext) && new FileInfo(preferences.HomeBackgroundPath).Length <= 15 * 1024 * 1024)
+                {
+                    var destination = Path.Combine(dataRoot, "home-background" + ext);
+                    if (!string.Equals(Path.GetFullPath(preferences.HomeBackgroundPath), Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
+                        File.Copy(preferences.HomeBackgroundPath, destination, true);
+                    preferences.HomeBackgroundPath = destination;
+                }
+                else
+                {
+                    ShowMessage("Image non prise en charge ou trop volumineuse (maximum 15 Mo). Le fond prédéfini sera conservé.");
+                    preferences.HomeBackgroundPath = "";
+                }
+            }
+            SaveData();
+            status.Text = "Paramètres enregistrés";
+            ApplyPreferences();
+            if (Equals(dialog.Tag, "GOOGLE_LOGIN")) _ = AddTab("https://accounts.google.com/");
+        }
+        else if (Equals(dialog.Tag, "CHECK_UPDATES"))
+        {
+            ShowMessage("La recherche manuelle est prête dans l'interface. Pour interroger les versions publiées, il faudra renseigner le propriétaire et le nom du dépôt GitHub lorsque nous le créerons.");
+        }
+        else if (Equals(dialog.Tag, "ROLLBACK"))
+        {
+            ShowMessage("La gestion du retour à une version précédente sera activée avec l'installateur et le programme de mise à jour. Aucune ancienne version ne sera remplacée ni supprimée à cette étape.");
+        }
+    }
+
+    private Color GetStyleAccent() => preferences.HomeBackground switch
+    {
+        "Bleu cyber" => Color.FromArgb(59, 130, 246),
+        "Violet" => Color.FromArgb(168, 85, 247),
+        "Océan" => Color.FromArgb(6, 182, 212),
+        "Forêt" => Color.FromArgb(34, 197, 94),
+        "Noir minimal" => Color.FromArgb(190, 190, 205),
+        _ => Color.FromArgb(255, 55, 75)
+    };
+
+    private void ApplyPreferences()
+    {
+        Color accentColor = GetStyleAccent();
+        bool light = preferences.InterfaceTheme == "Clair";
+        Color page = light ? Color.FromArgb(239, 241, 246) : preferences.InterfaceTheme == "Noir profond" ? Color.FromArgb(8, 8, 12) : Color.FromArgb(15, 15, 20);
+        Color surfaces = light ? Color.FromArgb(222, 226, 234) : preferences.InterfaceTheme == "Noir profond" ? Color.FromArgb(17, 17, 23) : Color.FromArgb(25, 25, 33);
+        Color foreground = preferences.TextColor switch
+        {
+            "Blanc" => Color.White, "Gris clair" => Color.Gainsboro, "Cyan" => Color.FromArgb(103, 232, 249),
+            "Vert" => Color.FromArgb(134, 239, 172), _ => light ? Color.FromArgb(25, 27, 35) : Color.FromArgb(240, 240, 245)
+        };
+        FontStyle textStyle = preferences.BoldText ? FontStyle.Bold : FontStyle.Regular;
+        FontFamily family;
+        try { family = new FontFamily(preferences.TextFont); } catch { family = new FontFamily("Segoe UI"); }
+        var root = ControlsRecursive(this).OfType<TableLayoutPanel>().FirstOrDefault(c => c.Name == "cyberx-root");
+        if (root is not null) root.ColumnStyles[0].Width = preferences.ShowSidebar ? 62 : 0;
+        var sidebar = ControlsRecursive(this).FirstOrDefault(c => c.Name == "cyberx-sidebar");
+        if (sidebar is not null) sidebar.Visible = preferences.ShowSidebar;
+        UpdateSidebarToggleButton();
+        foreach (Control control in ControlsRecursive(this))
+        {
+            if (control.Name == "cyberx-logo") control.ForeColor = accentColor;
+            if (control is Panel or TableLayoutPanel or FlowLayoutPanel) control.BackColor = surfaces;
+            if (control is Button button)
+            {
+                button.BackColor = surfaces; button.ForeColor = foreground;
+                button.Font = new Font(family, preferences.TextSize + 4, textStyle);
+            }
+            else if (control is Label label && label.Name != "cyberx-logo")
+            {
+                label.ForeColor = foreground;
+                label.Font = new Font(family, preferences.TextSize, textStyle);
+            }
+            else if (control is TextBox box)
+            {
+                box.Font = new Font(family, preferences.TextSize + 1);
+                box.BackColor = light ? Color.White : Color.FromArgb(39, 39, 49);
+                box.ForeColor = foreground;
+            }
+        }
+        BackColor = page; ForeColor = foreground;
+        foreach (var tab in pages)
+        {
+            tab.Chip.Width = preferences.TabWidth;
+            tab.TitleLabel.Width = Math.Max(70, preferences.TabWidth - 44);
+            tab.TitleLabel.Font = new Font(family, preferences.TextSize, FontStyle.Regular);
+        }
+        address.BackColor = light ? Color.White : Color.FromArgb(39, 39, 49);
+        address.ForeColor = foreground;
+        browserHost.BackColor = page;
+        foreach (var tab in pages.Where(p => p.IsHome && !p.IsClosed))
+            tab.View.NavigateToString(HomeHtml());
+        Invalidate(true);
+    }
+
+    private static IEnumerable<Control> ControlsRecursive(Control parent)
+    {
+        foreach (Control child in parent.Controls)
+        {
+            yield return child;
+            foreach (var nested in ControlsRecursive(child)) yield return nested;
+        }
+    }
+
+    private void LoadData()
+    {
+        try
+        {
+            var f = Path.Combine(dataRoot, "favorites.json");
+            var h = Path.Combine(dataRoot, "history.json");
+            var settings = Path.Combine(dataRoot, "settings.json");
+            if (File.Exists(f)) favorites = JsonSerializer.Deserialize<List<Favorite>>(File.ReadAllText(f)) ?? new();
+            if (File.Exists(h)) history = JsonSerializer.Deserialize<List<HistoryEntry>>(File.ReadAllText(h)) ?? new();
+            if (File.Exists(settings)) preferences = JsonSerializer.Deserialize<BrowserPreferences>(File.ReadAllText(settings)) ?? new();
+        }
+        catch { favorites = new(); history = new(); }
+    }
+
+    private void SaveData()
+    {
+        try
+        {
+            Directory.CreateDirectory(dataRoot);
+            File.WriteAllText(Path.Combine(dataRoot, "favorites.json"), JsonSerializer.Serialize(favorites));
+            File.WriteAllText(Path.Combine(dataRoot, "history.json"), JsonSerializer.Serialize(history));
+            File.WriteAllText(Path.Combine(dataRoot, "settings.json"), JsonSerializer.Serialize(preferences));
+        }
+        catch { status.Text = "Impossible d'enregistrer les données du profil"; }
+    }
+
+    private string HomeHtml()
+    {
+        var html = """
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 20%,#3a101e 0,#17131b 45%,#0d0e14 100%);color:#fff;font-family:Segoe UI,Arial;min-height:100vh;display:flex;align-items:center;justify-content:center}
+main{text-align:center;width:min(760px,90%);padding:40px}.logo{font-size:64px;font-weight:900;letter-spacing:9px;color:#ff3655;text-shadow:0 0 24px #ff1744}
+.sub{color:#aaa;letter-spacing:4px;font-size:12px;margin:4px 0 42px}.search{display:flex;background:#24232e;border:1px solid #55303b;border-radius:12px;padding:8px;box-shadow:0 12px 40px #0008}
+input{flex:1;background:transparent;border:0;outline:0;color:white;font-size:17px;padding:12px}button{background:#ff3655;border:0;color:#fff;border-radius:8px;padding:0 24px;font-weight:700;cursor:pointer}
+.links{display:flex;gap:14px;justify-content:center;margin-top:32px;flex-wrap:wrap}.links a{color:#ddd;text-decoration:none;background:#24232e;padding:12px 18px;border-radius:9px;border:1px solid #39313a}.links a:hover{border-color:#ff3655}
+.note{color:#777;font-size:12px;margin-top:55px}
+</style></head><body><main><div class="logo">CYBER X</div><div class="sub">YOUR WEB. YOUR RULES.</div>
+<form class="search" onsubmit="event.preventDefault();window.chrome.webview.postMessage(document.getElementById('q').value)"><input id="q" autofocus placeholder="Rechercher ou saisir une adresse…"><button>GO</button></form>
+<div class="links"><a href="https://www.youtube.com">YouTube</a><a href="https://www.twitch.tv">Twitch</a><a href="https://www.google.com">Google</a><a href="https://www.wikipedia.org">Wikipedia</a></div>
+<div class="note">CYBER X 0.8 • YOUR WEB. YOUR RULES.</div></main></body></html>
+""";
+        var palette = preferences.HomeBackground switch
+        {
+            "Bleu cyber" => ("#10263a", "#111a27", "#080e18"),
+            "Violet" => ("#27103a", "#17131f", "#0d0b14"),
+            "Océan" => ("#0d3440", "#10232c", "#081318"),
+            "Forêt" => ("#123322", "#17231b", "#0c130e"),
+            "Noir minimal" => ("#17171b", "#111114", "#08080a"),
+            _ => ("#3a101e", "#17131b", "#0d0e14")
+        };
+        var accentColor = GetStyleAccent();
+        var accentHex = $"#{accentColor.R:X2}{accentColor.G:X2}{accentColor.B:X2}";
+        var homeText = preferences.TextColor switch { "Cyan" => "#67e8f9", "Vert" => "#86efac", "Gris clair" => "#d1d5db", _ => "#ffffff" };
+        html = html.Replace("#3a101e", palette.Item1).Replace("#17131b", palette.Item2)
+            .Replace("#0d0e14", palette.Item3).Replace("#ff3655", accentHex)
+            .Replace("#ff1744", accentHex).Replace("#55303b", accentHex)
+            .Replace("color:#fff", "color:" + homeText)
+            .Replace("font-family:Segoe UI,Arial", "font-family:'" + preferences.TextFont.Replace("'", "") + "',Arial")
+            .Replace("font-size:17px", "font-size:" + (preferences.TextSize + 8) + "px");
+
+        if (!string.IsNullOrWhiteSpace(preferences.HomeBackgroundPath) && File.Exists(preferences.HomeBackgroundPath))
+        {
+            try
+            {
+                var ext = Path.GetExtension(preferences.HomeBackgroundPath).ToLowerInvariant();
+                var mime = ext switch { ".png" => "image/png", ".webp" => "image/webp", ".gif" => "image/gif", ".bmp" => "image/bmp", _ => "image/jpeg" };
+                var data = Convert.ToBase64String(File.ReadAllBytes(preferences.HomeBackgroundPath));
+                var customCss = $"background:linear-gradient(rgba(8,8,14,.62),rgba(8,8,14,.72)),url('data:{mime};base64,{data}') center center / cover fixed no-repeat;";
+                html = html.Replace("background:radial-gradient(ellipse at 50% 20%," + palette.Item1 + " 0," + palette.Item2 + " 45%," + palette.Item3 + " 100%);", customCss);
+            }
+            catch { /* En cas d'image illisible, conserver le fond de couleur sélectionné. */ }
+        }
+        return html;
+    }
+
+    private void ShowMessage(string message) => MessageBox.Show(message, "CYBER X", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+
+    private sealed class BrowserPreferences
+    {
+        public string SearchEngine { get; set; } = "Google";
+        public string InterfaceTheme { get; set; } = "Sombre";
+        public string HomeBackground { get; set; } = "Rouge néon";
+        public string HomeBackgroundPath { get; set; } = "";
+        public string TextFont { get; set; } = "Segoe UI";
+        public int TextSize { get; set; } = 9;
+        public string TextColor { get; set; } = "Automatique";
+        public bool BoldText { get; set; }
+        public int TabWidth { get; set; } = 184;
+        public bool ShowSidebar { get; set; } = true;
+        public bool ClearHistoryOnExit { get; set; }
+        public bool AskBeforeDownloads { get; set; } = true;
+        public bool RestoreLastSession { get; set; }
+    }
+
+    private sealed class SettingsDialog : Form
+    {
+        public BrowserPreferences Result { get; private set; }
+        private readonly BrowserPreferences current;
+        private readonly ComboBox search = Combo("Google", "Bing", "DuckDuckGo", "Brave Search", "Qwant");
+        private readonly ComboBox theme = Combo("Sombre", "Noir profond", "Clair");
+        private readonly ComboBox background = Combo("Rouge néon", "Bleu cyber", "Violet", "Océan", "Forêt", "Noir minimal");
+        private readonly TextBox backgroundImagePath = new() { Width = 430, ReadOnly = true };
+        private readonly ComboBox font = Combo("Segoe UI", "Arial", "Calibri", "Consolas", "Trebuchet MS", "Verdana");
+        private readonly ComboBox size = Combo("8", "9", "10", "11", "12", "13", "14");
+        private readonly ComboBox textColor = Combo("Automatique", "Blanc", "Gris clair", "Cyan", "Vert");
+        private readonly CheckBox boldText = new() { Text = "Utiliser du texte en gras", AutoSize = true };
+        private readonly ComboBox tabWidth = Combo("140", "160", "184", "200", "220", "240");
+        private readonly CheckBox clearHistory = new() { Text = "Effacer l'historique à la fermeture", AutoSize = true };
+        private readonly CheckBox askDownloads = new() { Text = "Demander où enregistrer chaque téléchargement", AutoSize = true };
+
+        public SettingsDialog(BrowserPreferences preferences)
+        {
+            current = preferences;
+            Result = Copy(preferences);
+            Text = "CYBER X • Personnalisation";
+            var work = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1366, 768);
+            Size = new Size(Math.Min(900, Math.Max(560, work.Width - 70)), Math.Min(700, Math.Max(450, work.Height - 70)));
+            MinimumSize = new Size(540, 430); StartPosition = FormStartPosition.CenterParent;
+            BackColor = Color.FromArgb(17, 17, 24); ForeColor = Color.White; Font = new Font("Segoe UI", 9F);
+            Build();
+        }
+
+        private void Build()
+        {
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1, BackColor = Color.FromArgb(17, 17, 24) };
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+            Controls.Add(layout);
+            var header = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(29, 20, 29) };
+            header.Controls.Add(new Label { Text = "PERSONNALISATION CYBER X", Font = new Font("Segoe UI", 18, FontStyle.Bold), ForeColor = Color.FromArgb(255, 55, 75), Location = new Point(22, 10), AutoSize = true });
+            header.Controls.Add(new Label { Text = "Chaque réglage est classé par catégorie et sauvegardé sur cet ordinateur.", ForeColor = Color.Silver, Location = new Point(25, 47), AutoSize = true });
+            layout.Controls.Add(header, 0, 0);
+
+            var tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(14, 6) };
+            layout.Controls.Add(tabs, 0, 1);
+            var bgPage = Page(tabs, "Arrière-plan");
+            AddHeading(bgPage, "FOND DE LA PAGE D'ACCUEIL", 24, 24);
+            AddField(bgPage, "Style du fond (définit aussi la couleur des logos)", background, 24, 62);
+            AddHeading(bgPage, "IMAGE PERSONNELLE", 24, 132);
+            backgroundImagePath.Location = new Point(24, 168);
+            bgPage.Controls.Add(backgroundImagePath);
+            var browseImage = new Button { Text = "Importer une image…", Location = new Point(465, 166), Size = new Size(145, 30), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            browseImage.Click += (_, _) =>
+            {
+                using var picker = new OpenFileDialog { Title = "Choisir l'image d'arrière-plan", Filter = "Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif", CheckFileExists = true };
+                if (picker.ShowDialog(this) == DialogResult.OK) backgroundImagePath.Text = picker.FileName;
+            };
+            bgPage.Controls.Add(browseImage);
+            var removeImage = new Button { Text = "Retirer", Location = new Point(620, 166), Size = new Size(80, 30), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            removeImage.Click += (_, _) => backgroundImagePath.Clear();
+            bgPage.Controls.Add(removeImage);
+            AddHint(bgPage, "L'image importée est copiée dans le profil CYBER X et remplace le fond prédéfini de la page d'accueil. Une couche sombre conserve la lisibilité.", 24, 214);
+
+            var textPage = Page(tabs, "Texte");
+            AddHeading(textPage, "POLICE ET LISIBILITÉ", 24, 24);
+            AddField(textPage, "Police d'écriture", font, 24, 62);
+            AddField(textPage, "Taille du texte", size, 24, 132);
+            AddField(textPage, "Couleur du texte", textColor, 24, 202);
+            boldText.Location = new Point(24, 278); textPage.Controls.Add(boldText);
+            AddHint(textPage, "La police, la taille, la couleur et le gras s'appliquent aux éléments de l'interface CYBER X.", 24, 310);
+
+            var uiPage = Page(tabs, "Interface");
+            AddHeading(uiPage, "APPARENCE GÉNÉRALE", 24, 24);
+            AddField(uiPage, "Thème des menus", theme, 24, 62);
+            AddField(uiPage, "Largeur des onglets (pixels)", tabWidth, 24, 132);
+            AddHint(uiPage, "Utilise le bouton situé juste sous les onglets pour masquer ou réafficher la barre latérale.", 24, 208);
+            AddHint(uiPage, "La couleur des deux logos CYBER X est automatiquement liée au style du fond choisi dans Arrière-plan.", 24, 254);
+
+            var navPage = Page(tabs, "Navigation");
+            AddHeading(navPage, "RECHERCHE ET NAVIGATION", 24, 24);
+            AddField(navPage, "Moteur de recherche", search, 24, 62);
+            AddHint(navPage, "Utilisé lorsque tu saisis une recherche au lieu d'une adresse web.", 24, 112);
+
+            var privacyPage = Page(tabs, "Confidentialité");
+            AddHeading(privacyPage, "HISTORIQUE ET TÉLÉCHARGEMENTS", 24, 24);
+            clearHistory.Location = new Point(24, 66); privacyPage.Controls.Add(clearHistory);
+            askDownloads.Location = new Point(24, 102); privacyPage.Controls.Add(askDownloads);
+            AddHint(privacyPage, "Le mode privé reste séparé du profil normal. Les téléchargements sont enregistrés dans le dossier choisi.", 24, 150);
+
+            var updatePage = Page(tabs, "Mises à jour");
+            AddHeading(updatePage, "MISES À JOUR DE CYBER X", 24, 24);
+            updatePage.Controls.Add(new Label { Text = "Version installée : 0.8.0", ForeColor = Color.Gainsboro, Location = new Point(24, 66), AutoSize = true });
+            var checkUpdates = new Button { Text = "Rechercher une mise à jour", Location = new Point(24, 104), Size = new Size(230, 38), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            checkUpdates.Click += (_, _) => { Tag = "CHECK_UPDATES"; DialogResult = DialogResult.Ignore; Close(); };
+            updatePage.Controls.Add(checkUpdates);
+            AddHeading(updatePage, "VERSIONS PRÉCÉDENTES", 24, 174);
+            AddHint(updatePage, "CYBER X conservera les trois dernières versions installées. Tu pourras revenir à la version précédente ou à celle d'avant. Le gestionnaire de versions sera activé avec le programme d'installation et le dépôt GitHub.", 24, 212);
+            var rollback = new Button { Text = "Gérer les versions et restaurer", Location = new Point(24, 274), Size = new Size(260, 38), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            rollback.Click += (_, _) => { Tag = "ROLLBACK"; DialogResult = DialogResult.Ignore; Close(); };
+            updatePage.Controls.Add(rollback);
+
+            var accountPage = Page(tabs, "Compte");
+            AddHeading(accountPage, "SERVICES ET COMPTE GOOGLE", 24, 24);
+            AddHint(accountPage, "La connexion Google ouvre le site officiel dans un onglet. La synchronisation des favoris, mots de passe et paramètres n'est pas encore intégrée.", 24, 62);
+            var google = new Button { Text = "Ouvrir la connexion Google", Location = new Point(24, 118), Size = new Size(230, 38), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            google.Click += (_, _) => { Tag = "GOOGLE_LOGIN"; DialogResult = DialogResult.OK; Close(); };
+            accountPage.Controls.Add(google);
+
+            search.SelectedItem = current.SearchEngine;
+            theme.SelectedItem = current.InterfaceTheme; background.SelectedItem = current.HomeBackground; backgroundImagePath.Text = current.HomeBackgroundPath;
+            font.SelectedItem = current.TextFont; size.SelectedItem = current.TextSize.ToString();
+            textColor.SelectedItem = current.TextColor; boldText.Checked = current.BoldText;
+            tabWidth.SelectedItem = current.TabWidth.ToString();
+            clearHistory.Checked = current.ClearHistoryOnExit; askDownloads.Checked = current.AskBeforeDownloads;
+
+            var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 58, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(10), BackColor = Color.FromArgb(23, 23, 31) };
+            var save = new Button { Text = "Enregistrer les personnalisations", Width = 220, Height = 36, BackColor = Color.FromArgb(255, 55, 75), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            var cancel = new Button { Text = "Annuler", Width = 100, Height = 36, DialogResult = DialogResult.Cancel };
+            save.Click += (_, _) =>
+            {
+                Result = new BrowserPreferences { SearchEngine = Pick(search, "Google"), InterfaceTheme = Pick(theme, "Sombre"), HomeBackground = Pick(background, "Rouge néon"), HomeBackgroundPath = backgroundImagePath.Text.Trim(), TextFont = Pick(font, "Segoe UI"), TextSize = int.TryParse(Pick(size, "9"), out var fs) ? fs : 9, TextColor = Pick(textColor, "Automatique"), BoldText = boldText.Checked, TabWidth = int.TryParse(Pick(tabWidth, "184"), out var tw) ? tw : 184, ShowSidebar = current.ShowSidebar, ClearHistoryOnExit = clearHistory.Checked, AskBeforeDownloads = askDownloads.Checked, RestoreLastSession = current.RestoreLastSession };
+                DialogResult = DialogResult.OK; Close();
+            };
+            footer.Controls.Add(save); footer.Controls.Add(cancel); layout.Controls.Add(footer, 0, 2);
+            AcceptButton = save; CancelButton = cancel;
+        }
+
+        private static BrowserPreferences Copy(BrowserPreferences p) => new() { SearchEngine = p.SearchEngine, InterfaceTheme = p.InterfaceTheme, HomeBackground = p.HomeBackground, HomeBackgroundPath = p.HomeBackgroundPath, TextFont = p.TextFont, TextSize = p.TextSize, TextColor = p.TextColor, BoldText = p.BoldText, TabWidth = p.TabWidth, ShowSidebar = p.ShowSidebar, ClearHistoryOnExit = p.ClearHistoryOnExit, AskBeforeDownloads = p.AskBeforeDownloads, RestoreLastSession = p.RestoreLastSession };
+        private static ComboBox Combo(params string[] values) { var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 }; c.Items.AddRange(values.Cast<object>().ToArray()); return c; }
+        private static TabPage Page(TabControl tabs, string name) { var p = new TabPage(name) { BackColor = Color.FromArgb(24, 24, 33), ForeColor = Color.White }; tabs.TabPages.Add(p); return p; }
+        private static string Pick(ComboBox c, string fallback) => c.SelectedItem?.ToString() ?? fallback;
+        private static void AddHeading(Control p, string text, int x, int y) => p.Controls.Add(new Label { Text = text, ForeColor = Color.FromArgb(255, 95, 115), Font = new Font("Segoe UI", 10, FontStyle.Bold), Location = new Point(x, y), AutoSize = true });
+        private static void AddField(Control p, string label, Control input, int x, int y) { p.Controls.Add(new Label { Text = label, ForeColor = Color.Gainsboro, Location = new Point(x, y), AutoSize = true }); input.Location = new Point(x, y + 24); p.Controls.Add(input); }
+        private static void AddHint(Control p, string text, int x, int y) => p.Controls.Add(new Label { Text = text, ForeColor = Color.Silver, Location = new Point(x, y), Size = new Size(650, 46) });
+    }
+
+    private sealed class FavoritesDialog : Form
+    {
+        private readonly ListBox list = new();
+        public int SelectedIndex => list.SelectedIndex;
+        public int DeleteIndex { get; private set; } = -1;
+        public FavoritesDialog(List<Favorite> favorites)
+        {
+            Text = "CYBER X • Favoris";
+            var work = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1366, 768);
+            Size = new Size(Math.Min(760, Math.Max(460, work.Width - 60)), Math.Min(500, Math.Max(340, work.Height - 60)));
+            MinimumSize = new Size(440, 320);
+            StartPosition = FormStartPosition.CenterParent;
+            BackColor = Color.FromArgb(25,25,33);
+            ForeColor = Color.White;
+            list.Dock = DockStyle.Fill;
+            list.BackColor = Color.FromArgb(35,35,44);
+            list.ForeColor = Color.White;
+            foreach (var f in favorites) list.Items.Add($"{f.Name}   —   {f.Url}");
+            Controls.Add(list);
+            var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 54, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
+            var close = new Button { Text = "Fermer", Width = 90, DialogResult = DialogResult.Cancel };
+            var open = new Button { Text = "Ouvrir", Width = 90, DialogResult = DialogResult.OK };
+            var remove = new Button { Text = "Supprimer le favori sélectionné", Width = 220 };
+            remove.Click += (_, _) =>
+            {
+                if (list.SelectedIndex < 0) { MessageBox.Show(this, "Sélectionne d'abord un favori."); return; }
+                DeleteIndex = list.SelectedIndex;
+                DialogResult = DialogResult.Abort;
+                Close();
+            };
+            footer.Controls.Add(close); footer.Controls.Add(open); footer.Controls.Add(remove);
+            Controls.Add(footer);
+            list.DoubleClick += (_, _) => { if (list.SelectedIndex >= 0) { DialogResult = DialogResult.OK; Close(); } };
+            AcceptButton = open; CancelButton = close;
+        }
+    }
+
+    private sealed class BrowserTab(WebView2 view, bool isPrivate)
+    {
+        public WebView2 View { get; } = view;
+        public bool IsPrivate { get; } = isPrivate;
+        public bool IsClosed { get; set; }
+        public bool IsHome { get; set; }
+        public Panel Chip { get; set; } = null!;
+        public Label TitleLabel { get; set; } = null!;
+    }
+
+    private sealed record Favorite(string Name, string Url);
+    private sealed record HistoryEntry(DateTime Date, string Title, string Url);
+
+    private sealed class FavoriteDialog : Form
+    {
+        private readonly TextBox nameBox = new();
+        public string FavoriteName => nameBox.Text.Trim();
+        public FavoriteDialog(string name, string url)
+        {
+            Text = "Ajouter un favori"; Size = new Size(480, 190); StartPosition = FormStartPosition.CenterParent;
+            BackColor = Color.FromArgb(25,25,33); ForeColor = Color.White; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false;
+            Controls.Add(new Label { Text = "Nom du favori", Left = 18, Top = 18, Width = 420 });
+            nameBox.SetBounds(18, 45, 425, 30); nameBox.Text = name; Controls.Add(nameBox);
+            Controls.Add(new Label { Text = url, Left = 18, Top = 80, Width = 425, Height = 22, AutoEllipsis = true, ForeColor = Color.Silver });
+            var ok = new Button { Text = "Enregistrer", Left = 270, Top = 112, Width = 90, DialogResult = DialogResult.OK };
+            var cancel = new Button { Text = "Annuler", Left = 365, Top = 112, Width = 78, DialogResult = DialogResult.Cancel };
+            Controls.Add(ok); Controls.Add(cancel); AcceptButton = ok; CancelButton = cancel;
+        }
+    }
+
+    private sealed class ListDialog : Form
+    {
+        private readonly ListBox list = new();
+        public int SelectedIndex => list.SelectedIndex;
+        public bool ClearRequested { get; private set; }
+        public ListDialog(string title, List<string> items, bool openSelected, bool canClear = false)
+        {
+            Text = title;
+            var work = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1366, 768);
+            Size = new Size(Math.Min(850, Math.Max(460, work.Width - 60)), Math.Min(560, Math.Max(340, work.Height - 60)));
+            MinimumSize = new Size(440, 320); StartPosition = FormStartPosition.CenterParent;
+            BackColor = Color.FromArgb(25,25,33); ForeColor = Color.White;
+            list.Dock = DockStyle.Fill; list.BackColor = Color.FromArgb(35,35,44); list.ForeColor = Color.White;
+            list.Items.AddRange(items.Cast<object>().ToArray()); Controls.Add(list);
+            var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
+            var close = new Button { Text = "Fermer", Width = 90, DialogResult = DialogResult.Cancel };
+            bottom.Controls.Add(close);
+            if (canClear)
+            {
+                var clear = new Button { Text = "Effacer l'historique", Width = 145 };
+                clear.Click += (_, _) => { ClearRequested = true; DialogResult = DialogResult.OK; Close(); };
+                bottom.Controls.Add(clear);
+            }
+            var open = new Button { Text = "Ouvrir", Width = 90, DialogResult = DialogResult.OK };
+            bottom.Controls.Add(open);
+            Controls.Add(bottom);
+            list.DoubleClick += (_, _) => { if (openSelected) { DialogResult = DialogResult.OK; Close(); } };
+            AcceptButton = open; CancelButton = close;
+        }
+    }
+}
