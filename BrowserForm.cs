@@ -286,7 +286,7 @@ public sealed class BrowserForm : Form
                 // Seules les pages web HTTP(S) et la page d'accueil interne sont autorisées.
                 if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var navigationUri) ||
                     (navigationUri.Scheme != Uri.UriSchemeHttp && navigationUri.Scheme != Uri.UriSchemeHttps &&
-                     !(tab.IsHome && navigationUri.Scheme == "data")))
+                     !(tab.IsHome && (navigationUri.Scheme == "about" && navigationUri.AbsolutePath == "blank" || navigationUri.Scheme == "data"))))
                 {
                     e.Cancel = true;
                     status.Text = "Navigation bloquée : protocole non autorisé";
@@ -308,7 +308,7 @@ public sealed class BrowserForm : Form
             {
                 // Les messages ne sont acceptés que depuis la page d'accueil interne.
                 if (tab.IsClosed || !tab.IsHome) return;
-                if (!Uri.TryCreate(e.Source, UriKind.Absolute, out var sourceUri) || sourceUri.Scheme != "data") return;
+                if (!Uri.TryCreate(e.Source, UriKind.Absolute, out var sourceUri) || sourceUri.Scheme != "about" && sourceUri.Scheme != "data") return;
                 var searchText = e.TryGetWebMessageAsString();
                 if (!string.IsNullOrWhiteSpace(searchText))
                     NavigateTab(tab, searchText);
