@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Windows.Forms;
 
 namespace CyberX;
 
@@ -199,7 +200,7 @@ function Save-Version($source, $version) {
  $dest = Join-Path $BackupRoot ($safe+'_'+(Get-Date -Format 'yyyyMMdd_HHmmss'))
  Copy-Item -LiteralPath $source -Destination $dest -Recurse -Force
  Set-Content -LiteralPath (Join-Path $dest 'cyberx-version.txt') -Value $version
- Get-ChildItem -LiteralPath $BackupRoot -Directory | Sort-Object LastWriteTime -Descending | Select-Object -Skip 2 | Remove-Item -Recurse -Force
+ Get-ChildItem -LiteralPath $BackupRoot -Directory | Sort-Object LastWriteTime -Descending | Select-Object -Skip 3 | Remove-Item -Recurse -Force
  return $dest
 }
 function Replace-Folder($source) {
@@ -217,7 +218,7 @@ try {
  if ($Mode -eq 'Update') {
    $version = 'version-'+(Get-Date -Format 'yyyyMMdd_HHmmss')
    Save-Version $InstallDir $version | Out-Null
-   $args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$InstallDir+'"'
+   $args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=""'+$InstallDir+'""'
    $p = Start-Process -FilePath $Installer -ArgumentList $args -Wait -PassThru
    if ($p.ExitCode -ne 0) { throw ('Installateur terminé avec le code '+$p.ExitCode) }
    Log 'Mise à jour installée.'
@@ -233,6 +234,7 @@ try {
    $last = Get-ChildItem -LiteralPath $BackupRoot -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 1
    if ($last) { try { Replace-Folder $last.FullName; Start-Process -FilePath (Join-Path $InstallDir 'CYBER_X.exe') } catch { Log ('Restauration automatique impossible: '+$_.Exception.Message) } }
  }
+ Add-Type -AssemblyName System.Windows.Forms
  [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'CYBER X - Mise à jour', 'OK', 'Error') | Out-Null
 }
 ";
