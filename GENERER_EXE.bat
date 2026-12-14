@@ -3,7 +3,7 @@ setlocal
  title CYBER X - Generation Windows
  cd /d "%~dp0"
  echo ========================================
- echo       CYBER X 0.9.0 - GENERATION
+ echo       CYBER X 0.9.1 - GENERATION
  echo ========================================
  echo.
  where dotnet >nul 2>nul
