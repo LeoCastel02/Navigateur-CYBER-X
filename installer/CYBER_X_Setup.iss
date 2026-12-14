@@ -2,7 +2,7 @@
 ; Généré à partir de la publication autonome .NET win-x64.
 
 #define MyAppName "CYBER X"
-#define MyAppVersion "0.9.0"
+#define MyAppVersion "0.9.1"
 #define MyAppPublisher "CYBER X"
 #define MyAppExeName "CYBER_X.exe"
 #define PublishDir "..\\dist\\CYBER_X"
@@ -27,7 +27,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
-VersionInfoVersion=0.9.0.0
+VersionInfoVersion=0.9.1.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=Installateur de CYBER X
 VersionInfoProductName=CYBER X
@@ -50,4 +50,3 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Lancer CYBER X"; Flags: postins
 
 [UninstallDelete]
 ; Ne jamais supprimer %LOCALAPPDATA%\CyberX : favoris, historique et paramètres utilisateur.
-
