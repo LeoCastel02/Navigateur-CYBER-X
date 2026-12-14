@@ -155,7 +155,10 @@ public sealed class BrowserForm : Form
         {
             int x = 8;
             foreach (var b in new[] { back, forward, refresh, home }) { b.Location = new Point(x, 7); x += 40; }
-            address.Location = new Point(x + 4, 8);
+            // En navigation privée, réserver une vraie zone à gauche pour l'indicateur
+            // afin qu'il ne recouvre jamais les premiers caractères de l'adresse.
+            int addressLeft = x + 4 + (active?.IsPrivate == true ? 82 : 0);
+            address.Location = new Point(addressLeft, 8);
             int rightWidth = bookmark.Width + privateButton.Width + historyButton.Width + 22;
             int available = nav.ClientSize.Width - address.Left - rightWidth - 8;
             // En fenêtre étroite, masquer d'abord le bouton Historique plutôt que
@@ -166,7 +169,7 @@ public sealed class BrowserForm : Form
             bookmark.Location = new Point(address.Right + 5, 7);
             privateButton.Location = new Point(bookmark.Right + 4, 7);
             historyButton.Location = new Point(privateButton.Right + 4, 7);
-            privacyIndicator.Location = new Point(address.Left, 7);
+            privacyIndicator.Location = new Point(x + 4, 7);
         };
         nav.Controls.AddRange(new Control[] { back, forward, refresh, home, address, bookmark, privateButton, historyButton, privacyIndicator });
 
