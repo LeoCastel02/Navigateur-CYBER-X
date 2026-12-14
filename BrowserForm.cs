@@ -263,7 +263,8 @@ public sealed class BrowserForm : Form
             core.DocumentTitleChanged += (_, _) => UpdateTabTitle(tab);
             core.NavigationStarting += (_, e) =>
             {
-                if (active == tab) address.Text = e.Uri;
+                // NavigateToString utilise une URI data: interne : ne jamais l'afficher dans la barre d'adresse.
+                if (active == tab && !tab.IsHome) address.Text = e.Uri;
                 status.Text = isPrivate ? "CYBER X • Navigation privée" : "CYBER X • Chargement…";
             };
             core.NavigationCompleted += (_, _) =>
