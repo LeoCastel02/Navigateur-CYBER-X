@@ -35,7 +35,7 @@ internal static class WebView2RuntimeManager
         {
             try
             {
-                using var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64);
+                using var baseKey = RegistryKey.OpenBaseKey(hive, Environment.Is64BitOperatingSystem ? RegistryView.Registry64 : RegistryView.Registry32);
                 using var key = baseKey.OpenSubKey(path);
                 var value = key?.GetValue("pv") as string;
                 if (Version.TryParse(value, out var version) && version > new Version(0, 0, 0, 0))
