@@ -61,3 +61,14 @@ GÉNÉRER L'APPLICATION WINDOWS
 - Double-cliquer sur GENERER_EXE.bat.
 - Le fichier sera produit dans dist\CYBER_X\CYBER_X.exe.
 - Publication autonome .NET pour Windows x64 ; le runtime Microsoft Edge WebView2 doit être installé.
+
+
+VERSION 0.9.4 - GESTION DES EXTENSIONS WEBVIEW2
+- Activation de la prise en charge des extensions dans le profil normal WebView2.
+- Ajout d'un accès « Extensions » dans la barre latérale.
+- Installation d'extensions Chromium décompressées depuis un dossier contenant manifest.json.
+- Liste des extensions installées avec activation, désactivation et désinstallation.
+- Accès direct au Chrome Web Store pour consulter les extensions.
+- Les extensions sont conservées dans le profil normal WebView2.
+- Les extensions ne sont pas installées dans les sessions privées.
+- L'installation directe depuis le Chrome Web Store et les fichiers .crx n'est pas prise en charge par WebView2 : l'extension doit être décompressée et compatible.
