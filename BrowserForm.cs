@@ -1233,7 +1233,7 @@ input{flex:1;background:transparent;border:0;outline:0;color:white;font-size:17p
             try
             {
                 var extension = extensions[list.SelectedIndex];
-                extension.IsEnabled = !extension.IsEnabled;
+                await extension.EnableAsync(!extension.IsEnabled);
                 await RefreshExtensionsAsync();
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "Extensions", MessageBoxButtons.OK, MessageBoxIcon.Error); }
