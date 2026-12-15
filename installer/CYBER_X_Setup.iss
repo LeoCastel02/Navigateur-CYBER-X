@@ -2,7 +2,7 @@
 ; Généré à partir de la publication autonome .NET win-x64.
 
 #define MyAppName "CYBER X"
-#define MyAppVersion "0.9.2"
+#define MyAppVersion "0.9.3"
 #define MyAppPublisher "CYBER X"
 #define MyAppExeName "CYBER_X.exe"
 #define PublishDir "..\\dist\\CYBER_X"
@@ -27,7 +27,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
-VersionInfoVersion=0.9.2.0
+VersionInfoVersion=0.9.3.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=Installateur de CYBER X
 VersionInfoProductName=CYBER X
