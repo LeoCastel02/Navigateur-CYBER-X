@@ -915,20 +915,20 @@ input{flex:1;background:transparent;border:0;outline:0;color:white;font-size:17p
             checkUpdates.Click += (_, _) => { Tag = "CHECK_UPDATES"; DialogResult = DialogResult.Ignore; Close(); };
             updatePage.Controls.Add(checkUpdates);
 
-            AddHeading(updatePage, "VERSIONS PRÉCÉDENTES", 24, 370);
-            AddHint(updatePage, "CYBER X conservera les trois dernières versions installées. Tu pourras revenir à la version précédente ou à celle d'avant.", 24, 408);
-            var rollback = new Button { Text = "Gérer les versions et restaurer", Location = new Point(24, 462), Size = new Size(260, 38), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            AddHeading(updatePage, "VERSIONS PRÉCÉDENTES", 24, 190);
+            AddHint(updatePage, "CYBER X conservera les trois dernières versions installées. Tu pourras revenir à la version précédente ou à celle d'avant.", 24, 226);
+            var rollback = new Button { Text = "Gérer les versions et restaurer", Location = new Point(24, 276), Size = new Size(260, 38), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
             rollback.Click += (_, _) => { Tag = "ROLLBACK"; DialogResult = DialogResult.Ignore; Close(); };
             updatePage.Controls.Add(rollback);
 
 
             var installedRuntime = WebView2RuntimeManager.GetInstalledVersion();
-            updatePage.Controls.Add(new Label { Text = $"Version installée : {(installedRuntime?.ToString() ?? "Non détectée")}", ForeColor = Color.Gainsboro, Location = new Point(24, 568), AutoSize = true });
-            var runtimeLatestLabel = new Label { Text = "Dernière version : vérification à la demande", ForeColor = Color.Gainsboro, Location = new Point(24, 594), AutoSize = true, Name = "runtimeLatestLabel" };
+            updatePage.Controls.Add(new Label { Text = $"Version installée : {(installedRuntime?.ToString() ?? "Non détectée")}", ForeColor = Color.Gainsboro, Location = new Point(24, 380), AutoSize = true });
+            var runtimeLatestLabel = new Label { Text = "Dernière version : vérification à la demande", ForeColor = Color.Gainsboro, Location = new Point(24, 406), AutoSize = true, Name = "runtimeLatestLabel" };
             updatePage.Controls.Add(runtimeLatestLabel);
-            var runtimeStatus = new Label { Text = "", ForeColor = Color.Silver, Location = new Point(24, 620), Size = new Size(650, 38), Name = "runtimeStatus" };
+            var runtimeStatus = new Label { Text = "", ForeColor = Color.Silver, Location = new Point(24, 432), Size = new Size(650, 38), Name = "runtimeStatus" };
             updatePage.Controls.Add(runtimeStatus);
-            var checkRuntime = new Button { Text = "Rechercher une mise à jour du moteur", Location = new Point(24, 666), Size = new Size(300, 38), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            var checkRuntime = new Button { Text = "Rechercher une mise à jour du moteur", Location = new Point(24, 474), Size = new Size(300, 38), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
             checkRuntime.Click += async (_, _) =>
             {
                 checkRuntime.Enabled = false;
@@ -963,7 +963,7 @@ input{flex:1;background:transparent;border:0;outline:0;color:white;font-size:17p
                 finally { checkRuntime.Enabled = true; }
             };
             updatePage.Controls.Add(checkRuntime);
-            AddHeading(updatePage, "MISES À JOUR DU MOTEUR WEBVIEW2", 24, 530);
+            AddHeading(updatePage, "MISES À JOUR DU MOTEUR WEBVIEW2", 24, 342);
 
             var accountPage = Page(tabs, "Compte");
             AddHeading(accountPage, "SERVICES ET COMPTE GOOGLE", 24, 24);
