@@ -523,6 +523,10 @@ public sealed class BrowserForm : Form
         {
             ShowRollbackDialog();
         }
+        else if (Equals(dialog.Tag, "UPDATE_WEBVIEW2"))
+        {
+            _ = WebView2RuntimeManager.InstallOrUpdateAsync(this);
+        }
     }
 
     private async Task CheckUpdatesAsync(bool showUpToDate)
@@ -851,9 +855,57 @@ input{flex:1;background:transparent;border:0;outline:0;color:white;font-size:17p
             var checkUpdates = new Button { Text = "Rechercher une mise à jour", Location = new Point(24, 104), Size = new Size(230, 38), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
             checkUpdates.Click += (_, _) => { Tag = "CHECK_UPDATES"; DialogResult = DialogResult.Ignore; Close(); };
             updatePage.Controls.Add(checkUpdates);
-            AddHeading(updatePage, "VERSIONS PRÉCÉDENTES", 24, 174);
-            AddHint(updatePage, "CYBER X conservera les trois dernières versions installées. Tu pourras revenir à la version précédente ou à celle d'avant. Le gestionnaire de versions sera activé avec le programme d'installation et le dépôt GitHub.", 24, 212);
-            var rollback = new Button { Text = "Gérer les versions et restaurer", Location = new Point(24, 274), Size = new Size(260, 38), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+
+            AddHeading(updatePage, "MISES À JOUR DU MOTEUR WEBVIEW2", 24, 174);
+            var installedRuntime = WebView2RuntimeManager.GetInstalledVersion();
+            updatePage.Controls.Add(new Label { Text = $"Version installée : {(installedRuntime?.ToString() ?? "Non détectée")}", ForeColor = Color.Gainsboro, Location = new Point(24, 212), AutoSize = true });
+            var runtimeLatestLabel = new Label { Text = "Dernière version : vérification à la demande", ForeColor = Color.Gainsboro, Location = new Point(24, 238), AutoSize = true, Name = "runtimeLatestLabel" };
+            updatePage.Controls.Add(runtimeLatestLabel);
+            var runtimeStatus = new Label { Text = "", ForeColor = Color.Silver, Location = new Point(24, 264), Size = new Size(650, 38), Name = "runtimeStatus" };
+            updatePage.Controls.Add(runtimeStatus);
+            var checkRuntime = new Button { Text = "Rechercher une mise à jour du moteur", Location = new Point(24, 306), Size = new Size(300, 38), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            checkRuntime.Click += async (_, _) =>
+            {
+                checkRuntime.Enabled = false;
+                runtimeStatus.Text = "Recherche de la dernière version stable de Microsoft WebView2…";
+                try
+                {
+                    var latest = await WebView2RuntimeManager.GetLatestStableVersionAsync();
+                    var installed = WebView2RuntimeManager.GetInstalledVersion();
+                    runtimeLatestLabel.Text = $"Dernière version : {latest}";
+                    if (installed is null)
+                        runtimeStatus.Text = "Le moteur n'est pas installé. Le bouton permet de lancer son installation.";
+                    else if (installed >= latest)
+                        runtimeStatus.Text = "Le moteur WebView2 est à jour.";
+                    else
+                        runtimeStatus.Text = "Une mise à jour est disponible.";
+                    var action = installed is null || installed < latest;
+                    checkRuntime.Text = action ? "Télécharger et installer" : "Réinstaller / vérifier";
+                    checkRuntime.Tag = action ? "INSTALL" : "REINSTALL";
+                }
+                catch (Exception ex)
+                {
+                    runtimeStatus.Text = "Impossible de vérifier la dernière version : " + ex.Message;
+                }
+                finally { checkRuntime.Enabled = true; }
+            };
+            checkRuntime.Click += async (_, _) =>
+            {
+                if (Equals(checkRuntime.Tag, "INSTALL") || Equals(checkRuntime.Tag, "REINSTALL"))
+                {
+                    var answer = MessageBox.Show(this, "L'installation officielle Microsoft de WebView2 va démarrer. Le moteur peut être mis à jour sans modifier CYBER X. Continuer ?", "Mise à jour WebView2", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    if (answer == DialogResult.Yes)
+                    {
+                        Tag = "UPDATE_WEBVIEW2";
+                        DialogResult = DialogResult.Ignore;
+                        Close();
+                    }
+                }
+            };
+
+            AddHeading(updatePage, "VERSIONS PRÉCÉDENTES", 24, 370);
+            AddHint(updatePage, "CYBER X conservera les trois dernières versions installées. Tu pourras revenir à la version précédente ou à celle d'avant.", 24, 408);
+            var rollback = new Button { Text = "Gérer les versions et restaurer", Location = new Point(24, 462), Size = new Size(260, 38), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
             rollback.Click += (_, _) => { Tag = "ROLLBACK"; DialogResult = DialogResult.Ignore; Close(); };
             updatePage.Controls.Add(rollback);
 
