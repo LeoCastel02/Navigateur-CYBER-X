@@ -13,66 +13,63 @@ internal static class WebView2RuntimeManager
 
     public static Version? GetInstalledVersion()
     {
-        try
+        // GetAvailableBrowserVersionString(null) peut retourner une version d'Edge Preview.
+        // Pour identifier le Runtime Evergreen installé, Microsoft recommande la valeur pv
+        // enregistrée sous le GUID propre à WebView2 Runtime.
+        const string runtimeGuid = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+        var registryPaths = new List<string>();
+
+        if (Environment.Is64BitOperatingSystem)
+            registryPaths.Add($@"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{runtimeGuid}");
+        else
+            registryPaths.Add($@"SOFTWARE\Microsoft\EdgeUpdate\Clients\{runtimeGuid}");
+
+        registryPaths.Add($@"Software\Microsoft\EdgeUpdate\Clients\{runtimeGuid}");
+
+        foreach (var path in registryPaths)
         {
-            var value = CoreWebView2Environment.GetAvailableBrowserVersionString(null);
-            return Version.TryParse(value, out var version) ? version : null;
+            foreach (var hive in new[] { Microsoft.Win32.Registry.LocalMachine, Microsoft.Win32.Registry.CurrentUser })
+            {
+                try
+                {
+                    using var key = hive.OpenSubKey(path);
+                    var value = key?.GetValue("pv") as string;
+                    if (Version.TryParse(value, out var version) && version > new Version(0, 0, 0, 0))
+                        return version;
+                }
+                catch { }
+            }
         }
-        catch { return null; }
+
+        return null;
     }
 
     public static async Task<Version> GetLatestStableVersionAsync(CancellationToken cancellationToken = default)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, UpdateFeedUrl);
+        // La page Microsoft Learn liste les versions WebView2 Runtime elles-mêmes.
+        // Le flux Edge Updates mélange plusieurs produits et ne doit pas servir à
+        // déduire la version du Runtime à partir de la version du navigateur Edge.
+        const string releaseNotesUrl = "https://learn.microsoft.com/en-us/microsoft-edge/webview2/release-notes/runtime";
+        using var request = new HttpRequestMessage(HttpMethod.Get, releaseNotesUrl);
         request.Headers.UserAgent.ParseAdd("CYBER-X-WebView2-Updater/1.0");
         using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         response.EnsureSuccessStatusCode();
+        var html = await response.Content.ReadAsStringAsync(cancellationToken);
 
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var json = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        // Le premier Runtime standard de la page est le dernier Runtime stable.
+        // "Preview Runtime" est explicitement exclu.
+        var matches = System.Text.RegularExpressions.Regex.Matches(
+            html,
+            @"(?<!Preview )Runtime\s+(\d+\.\d+\.\d+\.\d+)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
-        // Dans ce flux, "Product" au niveau supérieur désigne le canal (Stable/Beta/Dev),
-        // pas le produit. Il faut donc filtrer les fichiers de chaque release pour ne garder
-        // que l'installateur du WebView2 Runtime, et jamais ceux du navigateur Edge.
-        var expectedInstaller = Environment.Is64BitOperatingSystem
-            ? "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
-            : "MicrosoftEdgeWebView2RuntimeInstallerX86.exe";
-
-        Version? latest = null;
-        foreach (var channel in json.RootElement.EnumerateArray())
+        foreach (System.Text.RegularExpressions.Match match in matches)
         {
-            if (!channel.TryGetProperty("Product", out var channelName) ||
-                !string.Equals(channelName.GetString(), "Stable", StringComparison.OrdinalIgnoreCase) ||
-                !channel.TryGetProperty("Releases", out var releases) ||
-                releases.ValueKind != JsonValueKind.Array)
-                continue;
-
-            foreach (var release in releases.EnumerateArray())
-            {
-                if (!release.TryGetProperty("Platform", out var platform) ||
-                    !string.Equals(platform.GetString(), "Windows", StringComparison.OrdinalIgnoreCase) ||
-                    !release.TryGetProperty("Architecture", out var architecture) ||
-                    !string.Equals(architecture.GetString(), Environment.Is64BitOperatingSystem ? "x64" : "x86", StringComparison.OrdinalIgnoreCase) ||
-                    !release.TryGetProperty("ProductVersion", out var versionElement) ||
-                    !Version.TryParse(versionElement.GetString(), out var version) ||
-                    !release.TryGetProperty("Files", out var files) ||
-                    files.ValueKind != JsonValueKind.Array)
-                    continue;
-
-                var containsWebView2Installer = files.EnumerateArray().Any(file =>
-                    file.TryGetProperty("Name", out var name) &&
-                    string.Equals(name.GetString(), expectedInstaller, StringComparison.OrdinalIgnoreCase));
-
-                if (!containsWebView2Installer)
-                    continue;
-
-                if (latest is null || version > latest)
-                    latest = version;
-            }
+            if (Version.TryParse(match.Groups[1].Value, out var version))
+                return version;
         }
 
-        return latest ?? throw new InvalidOperationException(
-            "Microsoft n'a renvoyé aucune entrée Stable Windows correspondant explicitement à l'installateur WebView2 Runtime (" + expectedInstaller + "). Aucune comparaison n'a été effectuée.");
+        throw new InvalidOperationException("Microsoft n'a pas publié de numéro de version stable WebView2 Runtime identifiable sur sa page officielle.");
     }
 
     public static async Task InstallOrUpdateAsync(IWin32Window owner)
