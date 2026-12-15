@@ -873,34 +873,29 @@ input{flex:1;background:transparent;border:0;outline:0;color:white;font-size:17p
                     var latest = await WebView2RuntimeManager.GetLatestStableVersionAsync();
                     var installed = WebView2RuntimeManager.GetInstalledVersion();
                     runtimeLatestLabel.Text = $"Dernière version : {latest}";
-                    if (installed is null)
-                        runtimeStatus.Text = "Le moteur n'est pas installé. Le bouton permet de lancer son installation.";
-                    else if (installed >= latest)
-                        runtimeStatus.Text = "Le moteur WebView2 est à jour.";
+                    if (installed is null || installed < latest)
+                    {
+                        runtimeStatus.Text = installed is null
+                            ? "Le moteur n'est pas installé. L'installation officielle est nécessaire."
+                            : "Une mise à jour est disponible.";
+                        if (MessageBox.Show(this, "Une installation ou mise à jour officielle de Microsoft WebView2 va démarrer. Cela ne modifiera pas la version de CYBER X. Continuer ?", "Mise à jour WebView2", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                        {
+                            Tag = "UPDATE_WEBVIEW2";
+                            DialogResult = DialogResult.Ignore;
+                            Close();
+                        }
+                    }
                     else
-                        runtimeStatus.Text = "Une mise à jour est disponible.";
-                    var action = installed is null || installed < latest;
-                    checkRuntime.Text = action ? "Télécharger et installer" : "Réinstaller / vérifier";
-                    checkRuntime.Tag = action ? "INSTALL" : "REINSTALL";
+                    {
+                        runtimeStatus.Text = "Le moteur WebView2 est à jour.";
+                        checkRuntime.Text = "Vérifier à nouveau";
+                    }
                 }
                 catch (Exception ex)
                 {
                     runtimeStatus.Text = "Impossible de vérifier la dernière version : " + ex.Message;
                 }
                 finally { checkRuntime.Enabled = true; }
-            };
-            checkRuntime.Click += async (_, _) =>
-            {
-                if (Equals(checkRuntime.Tag, "INSTALL") || Equals(checkRuntime.Tag, "REINSTALL"))
-                {
-                    var answer = MessageBox.Show(this, "L'installation officielle Microsoft de WebView2 va démarrer. Le moteur peut être mis à jour sans modifier CYBER X. Continuer ?", "Mise à jour WebView2", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                    if (answer == DialogResult.Yes)
-                    {
-                        Tag = "UPDATE_WEBVIEW2";
-                        DialogResult = DialogResult.Ignore;
-                        Close();
-                    }
-                }
             };
 
             AddHeading(updatePage, "VERSIONS PRÉCÉDENTES", 24, 370);
