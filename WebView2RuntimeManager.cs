@@ -16,6 +16,15 @@ internal static class WebView2RuntimeManager
 
     public static Version? GetInstalledVersion()
     {
+        // MODE DE TEST TEMPORAIRE : définir CYBERX_TEST_WEBVIEW2_VERSION (ex. 1.0.0.0)
+        // avant de lancer CYBER X simule une ancienne version sans modifier Windows.
+        // Supprimer cette variable d'environnement pour retrouver la détection réelle.
+        var simulatedVersion = Environment.GetEnvironmentVariable("CYBERX_TEST_WEBVIEW2_VERSION");
+        if (!string.IsNullOrWhiteSpace(simulatedVersion) &&
+            Version.TryParse(simulatedVersion, out var simulated) &&
+            simulated > new Version(0, 0, 0, 0))
+            return simulated;
+
         // Microsoft documente la valeur pv dans les clés EdgeUpdate dédiées au Runtime.
         // Ne pas utiliser GetAvailableBrowserVersionString() ici : cette API peut aussi
         // retourner une version d'un canal de prévisualisation Edge.
