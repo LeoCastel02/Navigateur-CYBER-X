@@ -115,17 +115,18 @@ public sealed class BrowserForm : Form
         plus.Location = new Point(8, 7);
         plus.Click += async (_, _) => await AddTab("cyberx://home");
         tabStrip.Controls.Add(plus);
+        tabStrip.Resize += (_, _) => LayoutTabStrip();
 
-        var nav = new Panel { Dock = DockStyle.Fill, BackColor = panel, Padding = new Padding(8) };
+        var nav = new Panel { Name = "cyberx-navigation", Dock = DockStyle.Fill, BackColor = panel, Padding = new Padding(8) };
         main.Controls.Add(nav, 0, 2);
 
-        var back = MakeButton("‹", 38); back.Click += (_, _) => active?.View.CoreWebView2?.GoBack();
-        var forward = MakeButton("›", 38); forward.Click += (_, _) => active?.View.CoreWebView2?.GoForward();
-        var refresh = MakeButton("⟳", 38); refresh.Click += (_, _) => active?.View.CoreWebView2?.Reload();
-        var home = MakeButton("⌂", 38); home.Click += (_, _) => Navigate("cyberx://home");
-        var bookmark = MakeButton("☆", 38); bookmark.Click += (_, _) => AddFavorite();
-        var privateButton = MakeButton("🕶", 42); privateButton.Click += async (_, _) => await AddTab("cyberx://home", true);
-        var historyButton = MakeButton("◷", 38); historyButton.Click += (_, _) => ShowHistory();
+        var back = MakeButton("‹", 38); back.Name = "nav-back"; back.Click += (_, _) => active?.View.CoreWebView2?.GoBack();
+        var forward = MakeButton("›", 38); forward.Name = "nav-forward"; forward.Click += (_, _) => active?.View.CoreWebView2?.GoForward();
+        var refresh = MakeButton("⟳", 38); refresh.Name = "nav-refresh"; refresh.Click += (_, _) => active?.View.CoreWebView2?.Reload();
+        var home = MakeButton("⌂", 38); home.Name = "nav-home"; home.Click += (_, _) => Navigate("cyberx://home");
+        var bookmark = MakeButton("☆", 38); bookmark.Name = "nav-bookmark"; bookmark.Click += (_, _) => AddFavorite();
+        var privateButton = MakeButton("🕶", 42); privateButton.Name = "nav-private"; privateButton.Click += async (_, _) => await AddTab("cyberx://home", true);
+        var historyButton = MakeButton("◷", 38); historyButton.Name = "nav-history"; historyButton.Click += (_, _) => ShowHistory();
         privacyIndicator = new Label
         {
             Text = "● PRIVÉ",
@@ -137,6 +138,7 @@ public sealed class BrowserForm : Form
             Visible = false
         };
 
+        address.Name = "nav-address";
         address.BackColor = Color.FromArgb(39, 39, 49);
         address.ForeColor = Color.White;
         address.BorderStyle = BorderStyle.FixedSingle;
@@ -154,26 +156,7 @@ public sealed class BrowserForm : Form
                 e.SuppressKeyPress = true;
             }
         };
-        nav.Resize += (_, _) =>
-        {
-            int x = 8;
-            foreach (var b in new[] { back, forward, refresh, home }) { b.Location = new Point(x, 7); x += 40; }
-            // En navigation privée, réserver une vraie zone à gauche pour l'indicateur
-            // afin qu'il ne recouvre jamais les premiers caractères de l'adresse.
-            int addressLeft = x + 4 + (active?.IsPrivate == true ? 82 : 0);
-            address.Location = new Point(addressLeft, 8);
-            int rightWidth = bookmark.Width + privateButton.Width + historyButton.Width + 22;
-            int available = nav.ClientSize.Width - address.Left - rightWidth - 8;
-            // En fenêtre étroite, masquer d'abord le bouton Historique plutôt que
-            // laisser les commandes se chevaucher ou sortir de la barre.
-            historyButton.Visible = available >= 105;
-            if (!historyButton.Visible) rightWidth -= historyButton.Width + 4;
-            address.Width = Math.Max(80, nav.ClientSize.Width - address.Left - rightWidth - 8);
-            bookmark.Location = new Point(address.Right + 5, 7);
-            privateButton.Location = new Point(bookmark.Right + 4, 7);
-            historyButton.Location = new Point(privateButton.Right + 4, 7);
-            privacyIndicator.Location = new Point(x + 4, 7);
-        };
+        nav.Resize += (_, _) => LayoutNavigationControls();
         nav.Controls.AddRange(new Control[] { back, forward, refresh, home, address, bookmark, privateButton, historyButton, privacyIndicator });
 
         browserHost.Dock = DockStyle.Fill;
@@ -184,6 +167,79 @@ public sealed class BrowserForm : Form
         status.ForeColor = Color.Gray;
         status.Text = $"CYBER X {UpdateManager.CurrentVersion.ToString(3)} • Prêt";
         browserHost.Controls.Add(status);
+    }
+
+    private void LayoutNavigationControls()
+    {
+        var nav = ControlsRecursive(this).FirstOrDefault(c => c.Name == "cyberx-navigation");
+        if (nav is null || nav.IsDisposed) return;
+        Control? Find(string name) => nav.Controls.Cast<Control>().FirstOrDefault(c => c.Name == name);
+        var back = Find("nav-back"); var forward = Find("nav-forward");
+        var refresh = Find("nav-refresh"); var home = Find("nav-home");
+        var addressBox = Find("nav-address"); var bookmark = Find("nav-bookmark");
+        var privateButton = Find("nav-private"); var historyButton = Find("nav-history");
+        if (back is null || forward is null || refresh is null || home is null ||
+            addressBox is null || bookmark is null || privateButton is null || historyButton is null) return;
+
+        int x = 8;
+        foreach (var button in new[] { back, forward, refresh, home })
+        {
+            button.Location = new Point(x, Math.Max(4, (nav.ClientSize.Height - button.Height) / 2));
+            x += button.Width + 2;
+        }
+        bool showPrivate = active?.IsPrivate == true;
+        privacyIndicator.Visible = showPrivate;
+        if (showPrivate)
+        {
+            privacyIndicator.Location = new Point(x + 3, Math.Max(4, (nav.ClientSize.Height - privacyIndicator.Height) / 2));
+            x += privacyIndicator.Width + 7;
+        }
+
+        historyButton.Visible = true;
+        bookmark.Visible = true;
+        int rightWidth = bookmark.Width + privateButton.Width + historyButton.Width + 16;
+        const int minimumAddress = 110;
+        if (nav.ClientSize.Width - x - rightWidth - 8 < minimumAddress)
+        {
+            historyButton.Visible = false;
+            rightWidth -= historyButton.Width + 4;
+        }
+        if (nav.ClientSize.Width - x - rightWidth - 8 < minimumAddress)
+        {
+            bookmark.Visible = false;
+            rightWidth -= bookmark.Width + 4;
+        }
+
+        int addressWidth = Math.Max(48, nav.ClientSize.Width - x - rightWidth - 8);
+        addressBox.Location = new Point(x + 4, Math.Max(4, (nav.ClientSize.Height - addressBox.Height) / 2));
+        addressBox.Width = addressWidth;
+        int rightX = addressBox.Right + 5;
+        if (bookmark.Visible)
+        {
+            bookmark.Location = new Point(rightX, Math.Max(4, (nav.ClientSize.Height - bookmark.Height) / 2));
+            rightX = bookmark.Right + 3;
+        }
+        privateButton.Location = new Point(rightX, Math.Max(4, (nav.ClientSize.Height - privateButton.Height) / 2));
+        historyButton.Location = new Point(privateButton.Right + 3, Math.Max(4, (nav.ClientSize.Height - historyButton.Height) / 2));
+        privacyIndicator.BringToFront();
+    }
+
+    private void LayoutTabStrip()
+    {
+        if (tabStrip.IsDisposed) return;
+        var tabs = pages.Where(p => !p.IsClosed).ToList();
+        if (tabs.Count == 0) return;
+        int available = Math.Max(120, tabStrip.ClientSize.Width - 58);
+        int width = Math.Clamp(available / tabs.Count, 112, preferences.TabWidth);
+        foreach (var tab in tabs)
+        {
+            tab.Chip.Width = width;
+            tab.TitleLabel.Location = new Point(8, 5);
+            tab.TitleLabel.Width = Math.Max(35, width - 43);
+            tab.TitleLabel.Height = 22;
+            var close = tab.Chip.Controls.OfType<Label>().FirstOrDefault(c => c.Text == "×");
+            if (close is not null) close.Location = new Point(width - 31, 2);
+        }
     }
 
     private void ToggleSidebar()
@@ -254,6 +310,7 @@ public sealed class BrowserForm : Form
         tab.Chip = chip;
         tab.TitleLabel = title;
         tabStrip.Controls.Add(chip);
+        LayoutTabStrip();
         ActivateTab(tab);
 
         try
@@ -322,6 +379,8 @@ public sealed class BrowserForm : Form
         address.BackColor = tab.IsPrivate ? Color.FromArgb(45, 35, 55) : Color.FromArgb(39, 39, 49);
         privacyIndicator.Visible = tab.IsPrivate;
         privacyIndicator.BringToFront();
+        LayoutNavigationControls();
+        LayoutTabStrip();
         if (tab.IsPrivate) address.ForeColor = Color.FromArgb(235, 210, 255);
         else address.ForeColor = Color.White;
     }
