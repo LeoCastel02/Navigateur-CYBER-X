@@ -17,7 +17,7 @@ internal static class WebView2RuntimeManager
         Version? installed = null;
         try
         {
-            var installedText = await CoreWebView2Environment.GetAvailableBrowserVersionStringAsync(null);
+            var installedText = CoreWebView2Environment.GetAvailableBrowserVersionString(null);
             Version.TryParse(installedText?.Split(' ')[0], out installed);
         }
         catch
