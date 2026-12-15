@@ -856,14 +856,20 @@ input{flex:1;background:transparent;border:0;outline:0;color:white;font-size:17p
             checkUpdates.Click += (_, _) => { Tag = "CHECK_UPDATES"; DialogResult = DialogResult.Ignore; Close(); };
             updatePage.Controls.Add(checkUpdates);
 
+            AddHeading(updatePage, "VERSIONS PRÉCÉDENTES", 24, 370);
+            AddHint(updatePage, "CYBER X conservera les trois dernières versions installées. Tu pourras revenir à la version précédente ou à celle d'avant.", 24, 408);
+            var rollback = new Button { Text = "Gérer les versions et restaurer", Location = new Point(24, 462), Size = new Size(260, 38), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            rollback.Click += (_, _) => { Tag = "ROLLBACK"; DialogResult = DialogResult.Ignore; Close(); };
+            updatePage.Controls.Add(rollback);
+
             AddHeading(updatePage, "MISES À JOUR DU MOTEUR WEBVIEW2", 24, 174);
             var installedRuntime = WebView2RuntimeManager.GetInstalledVersion();
-            updatePage.Controls.Add(new Label { Text = $"Version installée : {(installedRuntime?.ToString() ?? "Non détectée")}", ForeColor = Color.Gainsboro, Location = new Point(24, 212), AutoSize = true });
-            var runtimeLatestLabel = new Label { Text = "Dernière version : vérification à la demande", ForeColor = Color.Gainsboro, Location = new Point(24, 238), AutoSize = true, Name = "runtimeLatestLabel" };
+            updatePage.Controls.Add(new Label { Text = $"Version installée : {(installedRuntime?.ToString() ?? "Non détectée")}", ForeColor = Color.Gainsboro, Location = new Point(24, 568), AutoSize = true });
+            var runtimeLatestLabel = new Label { Text = "Dernière version : vérification à la demande", ForeColor = Color.Gainsboro, Location = new Point(24, 594), AutoSize = true, Name = "runtimeLatestLabel" };
             updatePage.Controls.Add(runtimeLatestLabel);
-            var runtimeStatus = new Label { Text = "", ForeColor = Color.Silver, Location = new Point(24, 264), Size = new Size(650, 38), Name = "runtimeStatus" };
+            var runtimeStatus = new Label { Text = "", ForeColor = Color.Silver, Location = new Point(24, 620), Size = new Size(650, 38), Name = "runtimeStatus" };
             updatePage.Controls.Add(runtimeStatus);
-            var checkRuntime = new Button { Text = "Rechercher une mise à jour du moteur", Location = new Point(24, 306), Size = new Size(300, 38), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            var checkRuntime = new Button { Text = "Rechercher une mise à jour du moteur", Location = new Point(24, 666), Size = new Size(300, 38), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
             checkRuntime.Click += async (_, _) =>
             {
                 checkRuntime.Enabled = false;
@@ -897,12 +903,7 @@ input{flex:1;background:transparent;border:0;outline:0;color:white;font-size:17p
                 }
                 finally { checkRuntime.Enabled = true; }
             };
-
-            AddHeading(updatePage, "VERSIONS PRÉCÉDENTES", 24, 370);
-            AddHint(updatePage, "CYBER X conservera les trois dernières versions installées. Tu pourras revenir à la version précédente ou à celle d'avant.", 24, 408);
-            var rollback = new Button { Text = "Gérer les versions et restaurer", Location = new Point(24, 462), Size = new Size(260, 38), BackColor = Color.FromArgb(54, 54, 68), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
-            rollback.Click += (_, _) => { Tag = "ROLLBACK"; DialogResult = DialogResult.Ignore; Close(); };
-            updatePage.Controls.Add(rollback);
+            updatePage.Controls.Add(checkRuntime);
 
             var accountPage = Page(tabs, "Compte");
             AddHeading(accountPage, "SERVICES ET COMPTE GOOGLE", 24, 24);
@@ -932,7 +933,7 @@ input{flex:1;background:transparent;border:0;outline:0;color:white;font-size:17p
 
         private static BrowserPreferences Copy(BrowserPreferences p) => new() { SearchEngine = p.SearchEngine, InterfaceTheme = p.InterfaceTheme, HomeBackground = p.HomeBackground, HomeBackgroundPath = p.HomeBackgroundPath, TextFont = p.TextFont, TextSize = p.TextSize, TextColor = p.TextColor, BoldText = p.BoldText, TabWidth = p.TabWidth, ShowSidebar = p.ShowSidebar, ClearHistoryOnExit = p.ClearHistoryOnExit, AskBeforeDownloads = p.AskBeforeDownloads, RestoreLastSession = p.RestoreLastSession };
         private static ComboBox Combo(params string[] values) { var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 }; c.Items.AddRange(values.Cast<object>().ToArray()); return c; }
-        private static TabPage Page(TabControl tabs, string name) { var p = new TabPage(name) { BackColor = Color.FromArgb(24, 24, 33), ForeColor = Color.White }; tabs.TabPages.Add(p); return p; }
+        private static TabPage Page(TabControl tabs, string name) { var p = new TabPage(name) { BackColor = Color.FromArgb(24, 24, 33), ForeColor = Color.White, AutoScroll = true, AutoScrollMargin = new Size(18, 18) }; tabs.TabPages.Add(p); return p; }
         private static string Pick(ComboBox c, string fallback) => c.SelectedItem?.ToString() ?? fallback;
         private static void AddHeading(Control p, string text, int x, int y) => p.Controls.Add(new Label { Text = text, ForeColor = Color.FromArgb(255, 95, 115), Font = new Font("Segoe UI", 10, FontStyle.Bold), Location = new Point(x, y), AutoSize = true });
         private static void AddField(Control p, string label, Control input, int x, int y) { p.Controls.Add(new Label { Text = label, ForeColor = Color.Gainsboro, Location = new Point(x, y), AutoSize = true }); input.Location = new Point(x, y + 24); p.Controls.Add(input); }
