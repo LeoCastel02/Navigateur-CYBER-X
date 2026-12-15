@@ -37,7 +37,12 @@ VERSION 0.8 - Barre latérale
 - Le bouton reste accessible lorsque la barre latérale est masquée.
 - L'état affiché/masqué est enregistré automatiquement et restauré au prochain lancement.
 
-VERSION 0.9.0 - PRÉPARATION DES MISES À JOUR
+VERSION 0.9.2 - MISE À JOUR DU MOTEUR WEBVIEW2
+- Contrôle au démarrage de la présence et de la version de Microsoft Edge WebView2 Runtime.
+- Vérification facultative de la dernière version stable publiée par Microsoft.
+- Proposition d'installation ou de mise à jour via le bootstrapper officiel Microsoft.
+- En cas d'absence de réseau ou d'échec de vérification, CYBER X tente de démarrer sans bloquer sur le contrôle.
+- Les mises à jour de CYBER X restent séparées de celles du moteur WebView2.
 - L'interface de personnalisation de la version 0.8 est conservée.
 - Ajout d'un onglet « Mises à jour » dans les paramètres.
 - Ajout du bouton de recherche manuelle de mise à jour.
