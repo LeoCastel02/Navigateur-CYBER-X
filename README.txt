@@ -38,6 +38,13 @@ VERSION 0.8 - Barre latérale
 - L'état affiché/masqué est enregistré automatiquement et restauré au prochain lancement.
 
 VERSION 0.9.2 - MISE À JOUR DU MOTEUR WEBVIEW2
+
+VERSION 0.9.3 - CORRECTIONS GRAPHIQUES
+- Barre de navigation recalculée lors du changement d'onglet et du redimensionnement.
+- Indicateur de navigation privée placé dans une zone réservée, sans chevauchement avec l'adresse.
+- Boutons facultatifs masqués lorsque la largeur disponible devient trop faible.
+- Largeur des onglets ajustée à l'espace disponible.
+- Espacement vertical réduit dans la page Paramètres > Mises à jour.
 - Contrôle au démarrage de la présence et de la version de Microsoft Edge WebView2 Runtime.
 - Vérification facultative de la dernière version stable publiée par Microsoft.
 - Proposition d'installation ou de mise à jour via le bootstrapper officiel Microsoft.
