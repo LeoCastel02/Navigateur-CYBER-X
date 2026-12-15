@@ -23,17 +23,27 @@ internal static class WebView2RuntimeManager
 
     public static async Task<Version> GetLatestStableVersionAsync(CancellationToken cancellationToken = default)
     {
-        using var response = await Http.GetAsync(UpdateFeedUrl, cancellationToken);
+        using var request = new HttpRequestMessage(HttpMethod.Get, UpdateFeedUrl);
+        request.Headers.UserAgent.ParseAdd("CYBER-X-WebView2-Updater/1.0");
+        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         response.EnsureSuccessStatusCode();
+
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var json = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
 
+        // Dans ce flux, "Product" au niveau supérieur désigne le canal (Stable/Beta/Dev),
+        // pas le produit. Il faut donc filtrer les fichiers de chaque release pour ne garder
+        // que l'installateur du WebView2 Runtime, et jamais ceux du navigateur Edge.
+        var expectedInstaller = Environment.Is64BitOperatingSystem
+            ? "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+            : "MicrosoftEdgeWebView2RuntimeInstallerX86.exe";
+
         Version? latest = null;
-        foreach (var product in json.RootElement.EnumerateArray())
+        foreach (var channel in json.RootElement.EnumerateArray())
         {
-            if (!product.TryGetProperty("Product", out var productName) ||
-                !string.Equals(productName.GetString(), "Stable", StringComparison.OrdinalIgnoreCase) ||
-                !product.TryGetProperty("Releases", out var releases) ||
+            if (!channel.TryGetProperty("Product", out var channelName) ||
+                !string.Equals(channelName.GetString(), "Stable", StringComparison.OrdinalIgnoreCase) ||
+                !channel.TryGetProperty("Releases", out var releases) ||
                 releases.ValueKind != JsonValueKind.Array)
                 continue;
 
@@ -44,20 +54,25 @@ internal static class WebView2RuntimeManager
                     !release.TryGetProperty("Architecture", out var architecture) ||
                     !string.Equals(architecture.GetString(), Environment.Is64BitOperatingSystem ? "x64" : "x86", StringComparison.OrdinalIgnoreCase) ||
                     !release.TryGetProperty("ProductVersion", out var versionElement) ||
-                    !Version.TryParse(versionElement.GetString(), out var version))
+                    !Version.TryParse(versionElement.GetString(), out var version) ||
+                    !release.TryGetProperty("Files", out var files) ||
+                    files.ValueKind != JsonValueKind.Array)
                     continue;
 
-                // Le flux Enterprise contient plusieurs produits. Ne retenir que les entrées
-                // explicitement identifiées comme WebView2 Runtime si le champ est présent.
-                if (release.TryGetProperty("Product", out var releaseProduct) &&
-                    !releaseProduct.GetString()!.Contains("WebView2", StringComparison.OrdinalIgnoreCase))
+                var containsWebView2Installer = files.EnumerateArray().Any(file =>
+                    file.TryGetProperty("Name", out var name) &&
+                    string.Equals(name.GetString(), expectedInstaller, StringComparison.OrdinalIgnoreCase));
+
+                if (!containsWebView2Installer)
                     continue;
 
-                if (latest is null || version > latest) latest = version;
+                if (latest is null || version > latest)
+                    latest = version;
             }
         }
 
-        return latest ?? throw new InvalidOperationException("La version stable de WebView2 n'a pas été trouvée dans le catalogue Microsoft.");
+        return latest ?? throw new InvalidOperationException(
+            "Microsoft n'a renvoyé aucune entrée Stable Windows correspondant explicitement à l'installateur WebView2 Runtime (" + expectedInstaller + "). Aucune comparaison n'a été effectuée.");
     }
 
     public static async Task InstallOrUpdateAsync(IWin32Window owner)
