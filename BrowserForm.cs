@@ -81,9 +81,11 @@ public sealed class BrowserForm : Form
         AddSideButton(sidebar, "⚙", "Paramètres", 298, ShowSettings);
 
         var main = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4, ColumnCount = 1, BackColor = background };
-        main.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        // Donner assez de hauteur à la rangée des onglets pour que la barre
+        // de défilement horizontale ne rogne jamais le haut ou le bas des onglets.
+        main.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
         main.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-        main.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+        main.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
         main.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.Controls.Add(main, 1, 0);
 
@@ -92,7 +94,8 @@ public sealed class BrowserForm : Form
         tabStrip.AutoScroll = true;
         tabStrip.FlowDirection = FlowDirection.LeftToRight;
         tabStrip.BackColor = panel;
-        tabStrip.Padding = new Padding(8, 8, 0, 0);
+        tabStrip.Padding = new Padding(8, 4, 0, 0);
+        tabStrip.AutoScrollMargin = new Size(0, 0);
         main.Controls.Add(tabStrip, 0, 0);
 
         // Le contrôle de la barre latérale reste accessible même lorsqu'elle est masquée.
@@ -117,7 +120,7 @@ public sealed class BrowserForm : Form
         tabStrip.Controls.Add(plus);
         tabStrip.Resize += (_, _) => LayoutTabStrip();
 
-        var nav = new Panel { Name = "cyberx-navigation", Dock = DockStyle.Fill, BackColor = panel, Padding = new Padding(8) };
+        var nav = new Panel { Name = "cyberx-navigation", Dock = DockStyle.Fill, BackColor = panel, Padding = new Padding(8, 6, 8, 6) };
         main.Controls.Add(nav, 0, 2);
 
         var back = MakeButton("‹", 38); back.Name = "nav-back"; back.Click += (_, _) => active?.View.CoreWebView2?.GoBack();
@@ -184,14 +187,17 @@ public sealed class BrowserForm : Form
         int x = 8;
         foreach (var button in new[] { back, forward, refresh, home })
         {
-            button.Location = new Point(x, Math.Max(4, (nav.ClientSize.Height - button.Height) / 2));
+            // Centrage dans la zone utile avec une marge basse réelle pour conserver
+            // la bordure inférieure des boutons, même avec le padding du panneau.
+            int buttonTop = Math.Max(nav.Padding.Top, (nav.ClientSize.Height - button.Height) / 2);
+            button.Location = new Point(x, buttonTop);
             x += button.Width + 2;
         }
         bool showPrivate = active?.IsPrivate == true;
         privacyIndicator.Visible = showPrivate;
         if (showPrivate)
         {
-            privacyIndicator.Location = new Point(x + 3, Math.Max(4, (nav.ClientSize.Height - privacyIndicator.Height) / 2));
+            privacyIndicator.Location = new Point(x + 3, Math.Max(nav.Padding.Top, (nav.ClientSize.Height - privacyIndicator.Height) / 2));
             x += privacyIndicator.Width + 7;
         }
 
@@ -211,16 +217,16 @@ public sealed class BrowserForm : Form
         }
 
         int addressWidth = Math.Max(48, nav.ClientSize.Width - x - rightWidth - 8);
-        addressBox.Location = new Point(x + 4, Math.Max(4, (nav.ClientSize.Height - addressBox.Height) / 2));
+        addressBox.Location = new Point(x + 4, Math.Max(nav.Padding.Top, (nav.ClientSize.Height - addressBox.Height) / 2));
         addressBox.Width = addressWidth;
         int rightX = addressBox.Right + 5;
         if (bookmark.Visible)
         {
-            bookmark.Location = new Point(rightX, Math.Max(4, (nav.ClientSize.Height - bookmark.Height) / 2));
+            bookmark.Location = new Point(rightX, Math.Max(nav.Padding.Top, (nav.ClientSize.Height - bookmark.Height) / 2));
             rightX = bookmark.Right + 3;
         }
-        privateButton.Location = new Point(rightX, Math.Max(4, (nav.ClientSize.Height - privateButton.Height) / 2));
-        historyButton.Location = new Point(privateButton.Right + 3, Math.Max(4, (nav.ClientSize.Height - historyButton.Height) / 2));
+        privateButton.Location = new Point(rightX, Math.Max(nav.Padding.Top, (nav.ClientSize.Height - privateButton.Height) / 2));
+        historyButton.Location = new Point(privateButton.Right + 3, Math.Max(nav.Padding.Top, (nav.ClientSize.Height - historyButton.Height) / 2));
         privacyIndicator.BringToFront();
     }
 
