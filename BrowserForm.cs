@@ -862,7 +862,7 @@ input{flex:1;background:transparent;border:0;outline:0;color:white;font-size:17p
             rollback.Click += (_, _) => { Tag = "ROLLBACK"; DialogResult = DialogResult.Ignore; Close(); };
             updatePage.Controls.Add(rollback);
 
-            AddHeading(updatePage, "MISES À JOUR DU MOTEUR WEBVIEW2", 24, 174);
+
             var installedRuntime = WebView2RuntimeManager.GetInstalledVersion();
             updatePage.Controls.Add(new Label { Text = $"Version installée : {(installedRuntime?.ToString() ?? "Non détectée")}", ForeColor = Color.Gainsboro, Location = new Point(24, 568), AutoSize = true });
             var runtimeLatestLabel = new Label { Text = "Dernière version : vérification à la demande", ForeColor = Color.Gainsboro, Location = new Point(24, 594), AutoSize = true, Name = "runtimeLatestLabel" };
@@ -904,6 +904,7 @@ input{flex:1;background:transparent;border:0;outline:0;color:white;font-size:17p
                 finally { checkRuntime.Enabled = true; }
             };
             updatePage.Controls.Add(checkRuntime);
+            AddHeading(updatePage, "MISES À JOUR DU MOTEUR WEBVIEW2", 24, 530);
 
             var accountPage = Page(tabs, "Compte");
             AddHeading(accountPage, "SERVICES ET COMPTE GOOGLE", 24, 24);
