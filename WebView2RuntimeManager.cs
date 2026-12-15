@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Microsoft.Win32;
 using Microsoft.Web.WebView2.Core;
 
 namespace CyberX;
@@ -11,34 +12,36 @@ internal static class WebView2RuntimeManager
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(45) };
     private static readonly HashSet<CoreWebView2Environment> SubscribedEnvironments = new();
 
+    private const string RuntimeClientId = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+
     public static Version? GetInstalledVersion()
     {
-        // GetAvailableBrowserVersionString(null) peut retourner une version d'Edge Preview.
-        // Pour identifier le Runtime Evergreen installé, Microsoft recommande la valeur pv
-        // enregistrée sous le GUID propre à WebView2 Runtime.
-        const string runtimeGuid = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
-        var registryPaths = new List<string>();
-
-        if (Environment.Is64BitOperatingSystem)
-            registryPaths.Add($@"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{runtimeGuid}");
-        else
-            registryPaths.Add($@"SOFTWARE\Microsoft\EdgeUpdate\Clients\{runtimeGuid}");
-
-        registryPaths.Add($@"Software\Microsoft\EdgeUpdate\Clients\{runtimeGuid}");
-
-        foreach (var path in registryPaths)
-        {
-            foreach (var hive in new[] { Microsoft.Win32.Registry.LocalMachine, Microsoft.Win32.Registry.CurrentUser })
+        // Microsoft documente la valeur pv dans les clés EdgeUpdate dédiées au Runtime.
+        // Ne pas utiliser GetAvailableBrowserVersionString() ici : cette API peut aussi
+        // retourner une version d'un canal de prévisualisation Edge.
+        var locations = Environment.Is64BitOperatingSystem
+            ? new[]
             {
-                try
-                {
-                    using var key = hive.OpenSubKey(path);
-                    var value = key?.GetValue("pv") as string;
-                    if (Version.TryParse(value, out var version) && version > new Version(0, 0, 0, 0))
-                        return version;
-                }
-                catch { }
+                (RegistryHive.LocalMachine, $@"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{RuntimeClientId}"),
+                (RegistryHive.CurrentUser,  $@"Software\Microsoft\EdgeUpdate\Clients\{RuntimeClientId}")
             }
+            : new[]
+            {
+                (RegistryHive.LocalMachine, $@"SOFTWARE\Microsoft\EdgeUpdate\Clients\{RuntimeClientId}"),
+                (RegistryHive.CurrentUser,  $@"Software\Microsoft\EdgeUpdate\Clients\{RuntimeClientId}")
+            };
+
+        foreach (var (hive, path) in locations)
+        {
+            try
+            {
+                using var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64);
+                using var key = baseKey.OpenSubKey(path);
+                var value = key?.GetValue("pv") as string;
+                if (Version.TryParse(value, out var version) && version > new Version(0, 0, 0, 0))
+                    return version;
+            }
+            catch { }
         }
 
         return null;
@@ -46,30 +49,63 @@ internal static class WebView2RuntimeManager
 
     public static async Task<Version> GetLatestStableVersionAsync(CancellationToken cancellationToken = default)
     {
-        // La page Microsoft Learn liste les versions WebView2 Runtime elles-mêmes.
-        // Le flux Edge Updates mélange plusieurs produits et ne doit pas servir à
-        // déduire la version du Runtime à partir de la version du navigateur Edge.
-        const string releaseNotesUrl = "https://learn.microsoft.com/en-us/microsoft-edge/webview2/release-notes/runtime";
-        using var request = new HttpRequestMessage(HttpMethod.Get, releaseNotesUrl);
+        using var request = new HttpRequestMessage(HttpMethod.Get, UpdateFeedUrl);
         request.Headers.UserAgent.ParseAdd("CYBER-X-WebView2-Updater/1.0");
         using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         response.EnsureSuccessStatusCode();
-        var html = await response.Content.ReadAsStringAsync(cancellationToken);
 
-        // Le premier Runtime standard de la page est le dernier Runtime stable.
-        // "Preview Runtime" est explicitement exclu.
-        var matches = System.Text.RegularExpressions.Regex.Matches(
-            html,
-            @"(?<!Preview )Runtime\s+(\d+\.\d+\.\d+\.\d+)",
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var json = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
 
-        foreach (System.Text.RegularExpressions.Match match in matches)
+        // Le flux Enterprise expose les fichiers publiés dans "Artifacts", pas "Files".
+        // On filtre le canal Stable et l'architecture Windows avant de comparer les versions.
+        Version? latest = null;
+        var expectedArchitecture = Environment.Is64BitOperatingSystem ? "x64" : "x86";
+
+        foreach (var channel in json.RootElement.EnumerateArray())
         {
-            if (Version.TryParse(match.Groups[1].Value, out var version))
-                return version;
+            if (!channel.TryGetProperty("Product", out var channelName) ||
+                !string.Equals(channelName.GetString(), "Stable", StringComparison.OrdinalIgnoreCase) ||
+                !channel.TryGetProperty("Releases", out var releases) ||
+                releases.ValueKind != JsonValueKind.Array)
+                continue;
+
+            foreach (var release in releases.EnumerateArray())
+            {
+                if (!release.TryGetProperty("Platform", out var platform) ||
+                    !string.Equals(platform.GetString(), "Windows", StringComparison.OrdinalIgnoreCase) ||
+                    !release.TryGetProperty("Architecture", out var architecture) ||
+                    !string.Equals(architecture.GetString(), expectedArchitecture, StringComparison.OrdinalIgnoreCase) ||
+                    !release.TryGetProperty("ProductVersion", out var versionElement) ||
+                    !Version.TryParse(versionElement.GetString(), out var version) ||
+                    !release.TryGetProperty("Artifacts", out var artifacts) ||
+                    artifacts.ValueKind != JsonValueKind.Array ||
+                    artifacts.GetArrayLength() == 0)
+                    continue;
+
+                // Le flux Edge Updates peut contenir plusieurs produits dans le même canal.
+                // L'entrée WebView2 Runtime est identifiée par ses métadonnées d'artefact.
+                bool isWebView2Runtime = artifacts.EnumerateArray().Any(artifact =>
+                {
+                    foreach (var property in artifact.EnumerateObject())
+                    {
+                        if (property.Value.ValueKind == JsonValueKind.String &&
+                            property.Value.GetString()!.Contains("WebView2", StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
+                    return false;
+                });
+
+                if (!isWebView2Runtime)
+                    continue;
+
+                if (latest is null || version > latest)
+                    latest = version;
+            }
         }
 
-        throw new InvalidOperationException("Microsoft n'a pas publié de numéro de version stable WebView2 Runtime identifiable sur sa page officielle.");
+        return latest ?? throw new InvalidOperationException(
+            "Le catalogue Microsoft n'a fourni aucune version Stable Windows x64 identifiable comme WebView2 Runtime. Aucune comparaison n'a été effectuée.");
     }
 
     public static async Task InstallOrUpdateAsync(IWin32Window owner)
