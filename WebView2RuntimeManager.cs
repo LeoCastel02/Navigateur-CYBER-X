@@ -1,51 +1,39 @@
 using System.Diagnostics;
-using System.Net.Http;
-using System.Text.Json;
+using System.Collections.Generic;
 using Microsoft.Web.WebView2.Core;
 
 namespace CyberX;
 
 internal static class WebView2RuntimeManager
 {
-    // Bootstrapper Evergreen officiel Microsoft : installe ou met à jour le Runtime.
+    // Bootstrapper Evergreen officiel Microsoft, utilisé uniquement si le Runtime manque.
     private const string BootstrapperUrl = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
-    private const string ReleasesUrl = "https://edgeupdates.microsoft.com/api/products?view=enterprise";
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private static readonly HashSet<CoreWebView2Environment> SubscribedEnvironments = new();
 
     public static async Task CheckAndOfferUpdateAsync(IWin32Window owner)
     {
-        Version? installed = null;
+        string? installedVersion = null;
         try
         {
-            var installedText = CoreWebView2Environment.GetAvailableBrowserVersionString(null);
-            Version.TryParse(installedText?.Split(' ')[0], out installed);
+            installedVersion = CoreWebView2Environment.GetAvailableBrowserVersionString(null);
         }
         catch
         {
-            // Runtime absent ou non détectable : proposer son installation ci-dessous.
+            // Le Runtime est absent ou ne peut pas être détecté.
         }
 
-        Version? latest = null;
-        try
-        {
-            latest = await GetLatestStableVersionAsync();
-        }
-        catch
-        {
-            // Le contrôle en ligne est facultatif. On conserve le navigateur utilisable.
-        }
-
-        bool missing = installed is null;
-        bool updateAvailable = !missing && latest is not null && latest > installed;
-        if (!missing && !updateAvailable)
+        // Evergreen se met à jour automatiquement. Ne pas interroger un catalogue externe
+        // et ne pas télécharger une mise à jour à chaque démarrage.
+        if (!string.IsNullOrWhiteSpace(installedVersion))
             return;
 
-        string message = missing
-            ? "Microsoft Edge WebView2 Runtime n'est pas détecté. CYBER X en a besoin pour afficher les pages.\n\nVeux-tu télécharger et installer le composant officiel Microsoft maintenant ?"
-            : $"Une mise à jour du moteur WebView2 est disponible.\n\nVersion installée : {installed}\nDernière version stable détectée : {latest}\n\nVeux-tu installer la mise à jour officielle Microsoft maintenant ?";
+        var answer = MessageBox.Show(owner,
+            "Microsoft Edge WebView2 Runtime n'est pas détecté. CYBER X en a besoin pour afficher les pages.\n\nVeux-tu télécharger et installer le composant officiel Microsoft maintenant ?",
+            "Installer le moteur de CYBER X",
+            MessageBoxButtons.YesNo, MessageBoxIcon.Information);
 
-        if (MessageBox.Show(owner, message, missing ? "Installer le moteur de CYBER X" : "Mettre à jour le moteur de CYBER X",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
+        if (answer != DialogResult.Yes)
             return;
 
         string installer = Path.Combine(Path.GetTempPath(), "MicrosoftEdgeWebView2Setup.exe");
@@ -59,13 +47,14 @@ internal static class WebView2RuntimeManager
                 await input.CopyToAsync(output);
             }
 
-            var process = Process.Start(new ProcessStartInfo
+            using var process = Process.Start(new ProcessStartInfo
             {
                 FileName = installer,
                 Arguments = "/silent /install",
                 UseShellExecute = true,
                 Verb = "runas"
             });
+
             if (process is null)
                 throw new InvalidOperationException("L'installateur Microsoft n'a pas pu démarrer.");
 
@@ -74,13 +63,13 @@ internal static class WebView2RuntimeManager
                 throw new InvalidOperationException($"L'installation Microsoft s'est terminée avec le code {process.ExitCode}.");
 
             MessageBox.Show(owner,
-                "Le moteur WebView2 a été installé ou mis à jour. CYBER X va maintenant continuer son démarrage.",
+                "L'installation du moteur WebView2 est terminée. CYBER X va tenter de démarrer.",
                 "WebView2", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
             MessageBox.Show(owner,
-                "Impossible d'installer ou de mettre à jour WebView2 automatiquement. CYBER X va tout de même tenter de démarrer.\n\n" + ex.Message +
+                "Impossible d'installer WebView2 automatiquement. CYBER X va tout de même tenter de démarrer.\n\n" + ex.Message +
                 "\n\nTéléchargement officiel : https://developer.microsoft.com/microsoft-edge/webview2/",
                 "WebView2 - Installation non terminée", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
@@ -90,57 +79,32 @@ internal static class WebView2RuntimeManager
         }
     }
 
-    private static async Task<Version?> GetLatestStableVersionAsync()
+    public static void WatchForRuntimeUpdates(CoreWebView2Environment environment, IWin32Window owner)
     {
-        using var response = await Http.GetAsync(ReleasesUrl);
-        response.EnsureSuccessStatusCode();
-        await using var stream = await response.Content.ReadAsStreamAsync();
-        using var document = await JsonDocument.ParseAsync(stream);
-        Version? latest = null;
+        // Une seule inscription par environnement (normal et privé peuvent être distincts).
+        if (!SubscribedEnvironments.Add(environment))
+            return;
 
-        // Le flux Enterprise Microsoft peut évoluer. On recherche les versions stables
-        // x64 Windows du produit WebView2 Runtime sans dépendre de l'ordre des champs.
-        void Visit(JsonElement element, bool inWebViewProduct = false, bool stable = false, bool windowsX64 = false)
+        environment.NewBrowserVersionAvailable += (_, _) =>
         {
-            if (element.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var child in element.EnumerateArray())
-                    Visit(child, inWebViewProduct, stable, windowsX64);
+            if (owner is not Form form || form.IsDisposed || !form.IsHandleCreated)
                 return;
-            }
-            if (element.ValueKind != JsonValueKind.Object) return;
 
-            bool webView = inWebViewProduct;
-            bool isStable = stable;
-            bool isWindowsX64 = windowsX64;
-            foreach (var property in element.EnumerateObject())
+            try
             {
-                if (property.Value.ValueKind != JsonValueKind.String) continue;
-                var value = property.Value.GetString() ?? "";
-                if (value.Contains("WebView2 Runtime", StringComparison.OrdinalIgnoreCase)) webView = true;
-                if (property.Name.Equals("Channel", StringComparison.OrdinalIgnoreCase) ||
-                    property.Name.Equals("Product", StringComparison.OrdinalIgnoreCase))
-                    if (value.Equals("Stable", StringComparison.OrdinalIgnoreCase)) isStable = true;
-                if (property.Name.Equals("Platform", StringComparison.OrdinalIgnoreCase) &&
-                    value.Equals("Windows", StringComparison.OrdinalIgnoreCase)) isWindowsX64 = true;
-                if (property.Name.Equals("Architecture", StringComparison.OrdinalIgnoreCase) &&
-                    value.Equals("x64", StringComparison.OrdinalIgnoreCase)) isWindowsX64 = true;
+                form.BeginInvoke(new Action(() =>
+                {
+                    if (form.IsDisposed) return;
+                    MessageBox.Show(form,
+                        "Une nouvelle version du moteur WebView2 a été téléchargée par Microsoft.\n\nFerme puis relance CYBER X pour utiliser cette version. Pense à enregistrer ton travail avant de quitter.",
+                        "Mise à jour du moteur disponible",
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }));
             }
-
-            foreach (var property in element.EnumerateObject())
+            catch
             {
-                if (property.Name.Equals("ProductVersion", StringComparison.OrdinalIgnoreCase) &&
-                    property.Value.ValueKind == JsonValueKind.String &&
-                    webView && isStable && isWindowsX64 &&
-                    Version.TryParse(property.Value.GetString(), out var version) &&
-                    (latest is null || version > latest))
-                    latest = version;
-
-                Visit(property.Value, webView, isStable, isWindowsX64);
+                // La fermeture de l'application ne doit jamais être bloquée par cette notification.
             }
-        }
-
-        Visit(document.RootElement);
-        return latest;
+        };
     }
 }
