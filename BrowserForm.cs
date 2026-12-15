@@ -261,6 +261,7 @@ public sealed class BrowserForm : Form
             var environment = isPrivate
                 ? (privateEnvironment ??= await CoreWebView2Environment.CreateAsync(null, privateData))
                 : (normalEnvironment ??= await CoreWebView2Environment.CreateAsync(null, normalData));
+            WebView2RuntimeManager.WatchForRuntimeUpdates(environment, this);
             await view.EnsureCoreWebView2Async(environment);
             var core = view.CoreWebView2;
             core.Settings.AreDefaultContextMenusEnabled = true;
