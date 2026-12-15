@@ -1,6 +1,7 @@
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using System.Text.Json;
+using System.IO.Compression;
 
 namespace CyberX;
 
@@ -79,6 +80,7 @@ public sealed class BrowserForm : Form
         AddSideButton(sidebar, "◷", "Historique", 190, ShowHistory);
         AddSideButton(sidebar, "↓", "Téléchargements", 244, ShowDownloadsFolder);
         AddSideButton(sidebar, "⚙", "Paramètres", 298, ShowSettings);
+        AddSideButton(sidebar, "🧩", "Extensions", 352, ShowExtensions);
 
         var main = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4, ColumnCount = 1, BackColor = background };
         // Donner assez de hauteur à la rangée des onglets pour que la barre
@@ -323,7 +325,7 @@ public sealed class BrowserForm : Form
         {
             var environment = isPrivate
                 ? (privateEnvironment ??= await CoreWebView2Environment.CreateAsync(null, privateData))
-                : (normalEnvironment ??= await CoreWebView2Environment.CreateAsync(null, normalData));
+                : (normalEnvironment ??= await CreateNormalEnvironmentAsync());
             WebView2RuntimeManager.WatchForRuntimeUpdates(environment, this);
             await view.EnsureCoreWebView2Async(environment);
             var core = view.CoreWebView2;
@@ -365,6 +367,29 @@ public sealed class BrowserForm : Form
             MessageBox.Show("Le moteur WebView2 n'a pas pu démarrer.\nVérifie que Microsoft Edge WebView2 Runtime est installé.\n\n" + ex.Message,
                 "CYBER X - Erreur moteur", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
+    }
+
+    private async Task<CoreWebView2Environment> CreateNormalEnvironmentAsync()
+    {
+        var options = new CoreWebView2EnvironmentOptions
+        {
+            AreBrowserExtensionsEnabled = true
+        };
+        return await CoreWebView2Environment.CreateAsync(null, normalData, options);
+    }
+
+    private async void ShowExtensions()
+    {
+        if (active?.View.CoreWebView2 is null)
+        {
+            MessageBox.Show(this, "Attends que le navigateur ait terminé son démarrage.", "Extensions",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        var profile = active.View.CoreWebView2.Profile;
+        using var dialog = new ExtensionManagerDialog(profile, Path.Combine(dataRoot, "Extensions"));
+        dialog.ShowDialog(this);
     }
 
     private void ActivateTab(BrowserTab tab)
@@ -1083,6 +1108,148 @@ input{flex:1;background:transparent;border:0;outline:0;color:white;font-size:17p
             Controls.Add(footer);
             list.DoubleClick += (_, _) => { if (list.SelectedIndex >= 0) { DialogResult = DialogResult.OK; Close(); } };
             AcceptButton = open; CancelButton = close;
+        }
+    }
+
+    private sealed class ExtensionManagerDialog : Form
+    {
+        private readonly CoreWebView2Profile profile;
+        private readonly string extensionRoot;
+        private readonly ListBox list = new()
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Color.FromArgb(35, 35, 44),
+            ForeColor = Color.White,
+            BorderStyle = BorderStyle.FixedSingle
+        };
+        private IReadOnlyList<CoreWebView2BrowserExtension> extensions = Array.Empty<CoreWebView2BrowserExtension>();
+
+        public ExtensionManagerDialog(CoreWebView2Profile profile, string extensionRoot)
+        {
+            this.profile = profile;
+            this.extensionRoot = extensionRoot;
+            Directory.CreateDirectory(extensionRoot);
+            Text = "CYBER X • Extensions";
+            Size = new Size(680, 430);
+            MinimumSize = new Size(540, 340);
+            StartPosition = FormStartPosition.CenterParent;
+            BackColor = Color.FromArgb(25, 25, 33);
+            ForeColor = Color.White;
+
+            var heading = new Label
+            {
+                Text = "EXTENSIONS DU NAVIGATEUR",
+                Dock = DockStyle.Top,
+                Height = 42,
+                Padding = new Padding(14, 12, 0, 0),
+                ForeColor = Color.FromArgb(255, 95, 115),
+                Font = new Font("Segoe UI", 10, FontStyle.Bold)
+            };
+            var note = new Label
+            {
+                Text = "WebView2 accepte les extensions Chromium décompressées contenant manifest.json. Les extensions du Chrome Web Store ne s'installent pas directement depuis la boutique.",
+                Dock = DockStyle.Top,
+                Height = 58,
+                Padding = new Padding(14, 5, 14, 5),
+                ForeColor = Color.Silver
+            };
+            Controls.Add(list);
+            Controls.Add(note);
+            Controls.Add(heading);
+
+            var footer = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 54,
+                FlowDirection = FlowDirection.LeftToRight,
+                Padding = new Padding(8),
+                BackColor = Color.FromArgb(23, 23, 31)
+            };
+            var install = new Button { Text = "Installer depuis un dossier…", Width = 190, Height = 34 };
+            var webStore = new Button { Text = "Chrome Web Store", Width = 145, Height = 34 };
+            var toggle = new Button { Text = "Activer / désactiver", Width = 145, Height = 34 };
+            var remove = new Button { Text = "Désinstaller", Width = 100, Height = 34 };
+            install.Click += async (_, _) => await InstallExtensionAsync();
+            webStore.Click += (_, _) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "https://chromewebstore.google.com/",
+                UseShellExecute = true
+            });
+            toggle.Click += async (_, _) => await ToggleSelectedAsync();
+            remove.Click += async (_, _) => await RemoveSelectedAsync();
+            footer.Controls.AddRange(new Control[] { install, webStore, toggle, remove });
+            Controls.Add(footer);
+            Shown += async (_, _) => await RefreshExtensionsAsync();
+        }
+
+        private async Task RefreshExtensionsAsync()
+        {
+            try
+            {
+                extensions = await profile.GetBrowserExtensionsAsync();
+                list.Items.Clear();
+                foreach (var extension in extensions)
+                    list.Items.Add($"{(extension.IsEnabled ? "● Activée" : "○ Désactivée")}   {extension.Name}   ({extension.Id})");
+                if (list.Items.Count == 0) list.Items.Add("Aucune extension installée.");
+            }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "Extensions", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        }
+
+        private async Task InstallExtensionAsync()
+        {
+            using var picker = new FolderBrowserDialog { Description = "Choisis le dossier décompressé de l'extension (il doit contenir manifest.json)." };
+            if (picker.ShowDialog(this) != DialogResult.OK) return;
+            var manifestPath = Path.Combine(picker.SelectedPath, "manifest.json");
+            if (!File.Exists(manifestPath))
+            {
+                MessageBox.Show(this, "Le dossier choisi ne contient pas manifest.json.", "Extension invalide",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            try
+            {
+                using var manifest = JsonDocument.Parse(await File.ReadAllTextAsync(manifestPath));
+                var name = manifest.RootElement.TryGetProperty("name", out var n) ? n.GetString() : null;
+                if (string.IsNullOrWhiteSpace(name))
+                    throw new InvalidDataException("Le manifeste ne contient pas de nom d'extension.");
+
+                var installed = await profile.AddBrowserExtensionAsync(picker.SelectedPath);
+                MessageBox.Show(this, $"Extension installée : {installed.Name}", "CYBER X",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                await RefreshExtensionsAsync();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Impossible d'installer cette extension. Vérifie sa compatibilité WebView2.\n\n" + ex.Message,
+                    "Installation échouée", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private async Task ToggleSelectedAsync()
+        {
+            if (list.SelectedIndex < 0 || list.SelectedIndex >= extensions.Count) return;
+            try
+            {
+                var extension = extensions[list.SelectedIndex];
+                extension.IsEnabled = !extension.IsEnabled;
+                await RefreshExtensionsAsync();
+            }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "Extensions", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        }
+
+        private async Task RemoveSelectedAsync()
+        {
+            if (list.SelectedIndex < 0 || list.SelectedIndex >= extensions.Count) return;
+            var extension = extensions[list.SelectedIndex];
+            if (MessageBox.Show(this, $"Désinstaller « {extension.Name} » ?", "Confirmer",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            try
+            {
+                await extension.RemoveAsync();
+                await RefreshExtensionsAsync();
+            }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "Extensions", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         }
     }
 
