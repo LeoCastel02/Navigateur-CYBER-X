@@ -1,8 +1,8 @@
-CYBER X 0.9.0 - INSTALLATEUR WINDOWS
+CYBER X 0.9.2 - INSTALLATEUR WINDOWS
 ===================================
 
 Ce projet permet de fabriquer un véritable installateur Windows x64 :
-CYBER_X_Setup_0.9.0_x64.exe
+CYBER_X_Setup_0.9.2_x64.exe
 
 PRE-REQUIS POUR FABRIQUER L'INSTALLATEUR
 - Windows 10/11 64 bits
@@ -25,8 +25,7 @@ INSTALLATION SUR LE PC UTILISATEUR
 
 WEBVIEW2
 CYBER X utilise Microsoft Edge WebView2. Le runtime Evergreen doit être présent
-sur le PC utilisateur. Avant de lancer CYBER X, vérifie que le runtime est installé. Téléchargement
-officiel :
+sur le PC utilisateur. Au premier démarrage, CYBER X vérifie le runtime et peut proposer son installation ou sa mise à jour via Microsoft. En cas d'échec, l'installation reste disponible ici :
 https://developer.microsoft.com/microsoft-edge/webview2/
 
 DONNEES UTILISATEUR
