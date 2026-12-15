@@ -55,6 +55,9 @@ public sealed class BrowserForm : Form
         };
         Shown += async (_, _) =>
         {
+            // Le contrôle WebView2 est indépendant des mises à jour de CYBER X.
+            // Une panne réseau ne doit jamais empêcher l'ouverture du navigateur.
+            await WebView2RuntimeManager.CheckAndOfferUpdateAsync(this);
             await AddTab("cyberx://home");
             if (UpdateManager.ShouldCheckInBackground())
                 _ = CheckUpdatesAsync(false);
