@@ -380,14 +380,15 @@ public sealed class BrowserForm : Form
 
     private async void ShowExtensions()
     {
-        if (active?.View.CoreWebView2 is null)
+        var normalTab = pages.FirstOrDefault(p => !p.IsPrivate && !p.IsClosed && p.View.CoreWebView2 is not null);
+        if (normalTab?.View.CoreWebView2 is null)
         {
-            MessageBox.Show(this, "Attends que le navigateur ait terminé son démarrage.", "Extensions",
+            MessageBox.Show(this, "Ouvre d'abord un onglet normal pour gérer les extensions.", "Extensions",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
-        var profile = active.View.CoreWebView2.Profile;
+        var profile = normalTab.View.CoreWebView2.Profile;
         using var dialog = new ExtensionManagerDialog(profile, Path.Combine(dataRoot, "Extensions"));
         dialog.ShowDialog(this);
     }
