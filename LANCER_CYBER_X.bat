@@ -1,8 +1,8 @@
 @echo off
-title CYBER X 0.2
+title CYBER X 0.9.2
 cd /d "%~dp0"
 echo ========================================
-echo              CYBER X 0.2
+echo              CYBER X 0.9.2
 echo ========================================
 echo.
 where dotnet >nul 2>nul
@@ -14,7 +14,7 @@ if errorlevel 1 (
   exit /b 1
 )
 if not exist "bin\Release\net8.0-windows\CYBER_X.exe" (
-  echo Compilation de CYBER X 0.2...
+  echo Compilation de CYBER X 0.9.2...
   dotnet restore
   if errorlevel 1 goto error
   dotnet build -c Release
