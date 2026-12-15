@@ -4,7 +4,7 @@ chcp 65001 >nul
 title CYBER X - Création de l'installateur Windows
 cd /d "%~dp0"
 echo ================================================
-echo       CYBER X 0.9.3 - INSTALLATEUR WINDOWS
+echo       CYBER X 0.9.4 - INSTALLATEUR WINDOWS
 echo ================================================
 echo.
 where dotnet >nul 2>nul
@@ -38,7 +38,7 @@ if errorlevel 1 goto error
 echo.
 echo ================================================
 echo INSTALLATEUR CREE AVEC SUCCES
-echo dist\installer\CYBER_X_Setup_0.9.3_x64.exe
+echo dist\installer\CYBER_X_Setup_0.9.4_x64.exe
 echo ================================================
 explorer "%~dp0dist\installer"
 pause
