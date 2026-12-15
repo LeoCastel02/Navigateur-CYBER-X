@@ -86,28 +86,13 @@ internal static class WebView2RuntimeManager
                     !release.TryGetProperty("Architecture", out var architecture) ||
                     !string.Equals(architecture.GetString(), expectedArchitecture, StringComparison.OrdinalIgnoreCase) ||
                     !release.TryGetProperty("ProductVersion", out var versionElement) ||
-                    !Version.TryParse(versionElement.GetString(), out var version) ||
-                    !release.TryGetProperty("Artifacts", out var artifacts) ||
-                    artifacts.ValueKind != JsonValueKind.Array ||
-                    artifacts.GetArrayLength() == 0)
+                    !Version.TryParse(versionElement.GetString(), out var version))
                     continue;
 
-                // Le flux Edge Updates peut contenir plusieurs produits dans le même canal.
-                // L'entrée WebView2 Runtime est identifiée par ses métadonnées d'artefact.
-                bool isWebView2Runtime = artifacts.EnumerateArray().Any(artifact =>
-                {
-                    foreach (var property in artifact.EnumerateObject())
-                    {
-                        if (property.Value.ValueKind == JsonValueKind.String &&
-                            property.Value.GetString()!.Contains("WebView2", StringComparison.OrdinalIgnoreCase))
-                            return true;
-                    }
-                    return false;
-                });
-
-                if (!isWebView2Runtime)
-                    continue;
-
+                // Le flux Enterprise publie le canal Stable de Microsoft Edge.
+                // Le Runtime Evergreen suit la cadence et les versions de Stable :
+                // Microsoft indique que les mises à jour Runtime correspondent aux mises à jour Edge.
+                // Ne pas chercher un artefact nommé "WebView2" : le flux ne l'identifie pas ainsi.
                 if (latest is null || version > latest)
                     latest = version;
             }
