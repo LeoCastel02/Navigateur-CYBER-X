@@ -2,6 +2,7 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using System.Text.Json;
 using System.IO.Compression;
+using System.Text.RegularExpressions;
 
 namespace CyberX;
 
@@ -446,6 +447,136 @@ window.cyberxInstallResult=result=>{error.textContent=result.message;document.qu
 window.cyberxShowError=message=>{error.textContent=message;count.textContent='Recherche impossible'};
 </script></body></html>
 """;
+    }
+
+    private async Task HandleExtensionLibraryMessageAsync(BrowserTab tab, string message)
+    {
+        try
+        {
+            using var request = JsonDocument.Parse(message["cyberx:extensions:".Length..]);
+            var root = request.RootElement;
+            var action = root.TryGetProperty("action", out var a) ? a.GetString() : "";
+            if (action == "search")
+            {
+                var query = root.TryGetProperty("query", out var q) ? q.GetString()?.Trim() ?? "" : "";
+                var results = await SearchChromeWebStoreAsync(query);
+                if (!tab.IsClosed && tab.View.CoreWebView2 is not null)
+                    await tab.View.CoreWebView2.ExecuteScriptAsync("window.cyberxShowResults(" + JsonSerializer.Serialize(results) + ")");
+            }
+            else if (action == "install")
+            {
+                var id = root.TryGetProperty("id", out var i) ? i.GetString() ?? "" : "";
+                var name = root.TryGetProperty("name", out var n) ? n.GetString() ?? "Extension" : "Extension";
+                var result = await InstallChromeWebStoreExtensionAsync(id, name);
+                if (!tab.IsClosed && tab.View.CoreWebView2 is not null)
+                    await tab.View.CoreWebView2.ExecuteScriptAsync("window.cyberxInstallResult(" + JsonSerializer.Serialize(result) + ")");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!tab.IsClosed && tab.View.CoreWebView2 is not null)
+                await tab.View.CoreWebView2.ExecuteScriptAsync("window.cyberxShowError(" + JsonSerializer.Serialize(ex.Message) + ")");
+        }
+    }
+
+    private static readonly HttpClient ExtensionHttp = new()
+    {
+        Timeout = TimeSpan.FromSeconds(25)
+    };
+
+    private sealed record StoreExtension(string Id, string Name, string Url, string Status);
+    private sealed record ExtensionInstallResult(bool Success, string Message);
+
+    private async Task<List<StoreExtension>> SearchChromeWebStoreAsync(string query)
+    {
+        var url = "https://chromewebstore.google.com/search/" + Uri.EscapeDataString(query) + "?hl=fr";
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36");
+        using var response = await ExtensionHttp.SendAsync(request);
+        response.EnsureSuccessStatusCode();
+        var html = await response.Content.ReadAsStringAsync();
+        var found = new Dictionary<string, StoreExtension>(StringComparer.OrdinalIgnoreCase);
+        foreach (Match match in Regex.Matches(html,
+            "href=\\"(?<url>/detail/[^\\"]+/(?<id>[a-p]{32})[^\\"]*)\\"[^>]*>(?<text>.*?)</a>",
+            RegexOptions.IgnoreCase | RegexOptions.Singleline))
+        {
+            var id = match.Groups["id"].Value;
+            var name = Regex.Replace(match.Groups["text"].Value, "<.*?>", " ");
+            name = System.Net.WebUtility.HtmlDecode(Regex.Replace(name, @"\s+", " ")).Trim();
+            if (string.IsNullOrWhiteSpace(name) || name.Length > 120) name = "Extension Chrome";
+            if (!found.ContainsKey(id))
+                found[id] = new StoreExtension(id, name, "https://chromewebstore.google.com" + match.Groups["url"].Value, "Compatibilité WebView2 à vérifier");
+        }
+        return found.Values.Take(60).ToList();
+    }
+
+    private async Task<ExtensionInstallResult> InstallChromeWebStoreExtensionAsync(string id, string name)
+    {
+        if (!Regex.IsMatch(id, "^[a-p]{32}$")) return new(false, "Identifiant d'extension invalide.");
+        var root = Path.Combine(dataRoot, "Extensions");
+        Directory.CreateDirectory(root);
+        var temporary = Path.Combine(root, id + ".download");
+        try
+        {
+            if (Directory.Exists(temporary)) Directory.Delete(temporary, true);
+            Directory.CreateDirectory(temporary);
+            var downloadUrl = "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=131.0.0.0&acceptformat=crx2,crx3&x=id%3D" + id + "%26installsource%3Dondemand%26uc";
+            using var request = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
+            request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36");
+            using var response = await ExtensionHttp.SendAsync(request);
+            response.EnsureSuccessStatusCode();
+            var package = await response.Content.ReadAsByteArrayAsync();
+            var zipOffset = GetCrxZipOffset(package);
+            var unpack = Path.Combine(temporary, "unpacked");
+            using (var stream = new MemoryStream(package, zipOffset, package.Length - zipOffset))
+            using (var archive = new ZipArchive(stream, ZipArchiveMode.Read))
+            {
+                foreach (var entry in archive.Entries)
+                {
+                    var target = Path.GetFullPath(Path.Combine(unpack, entry.FullName));
+                    if (!target.StartsWith(Path.GetFullPath(unpack) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Le paquet contient un chemin de fichier non autorisé.");
+                }
+            }
+            ZipFile.ExtractToDirectory(new MemoryStream(package, zipOffset, package.Length - zipOffset), unpack);
+            var manifestPath = Path.Combine(unpack, "manifest.json");
+            if (!File.Exists(manifestPath)) throw new InvalidDataException("Le paquet ne contient pas manifest.json.");
+            using var manifest = JsonDocument.Parse(await File.ReadAllTextAsync(manifestPath));
+            if (!manifest.RootElement.TryGetProperty("name", out _)) throw new InvalidDataException("Le manifeste est invalide.");
+            var destination = Path.Combine(root, id);
+            if (Directory.Exists(destination)) Directory.Delete(destination, true);
+            Directory.Move(unpack, destination);
+            var normalTab = pages.FirstOrDefault(p => !p.IsPrivate && !p.IsClosed && p.View.CoreWebView2 is not null);
+            if (normalTab?.View.CoreWebView2 is null) throw new InvalidOperationException("Aucun profil normal WebView2 n'est disponible.");
+            var installed = await normalTab.View.CoreWebView2.Profile.AddBrowserExtensionAsync(destination);
+            Directory.Delete(temporary, true);
+            return new(true, "Extension installée : " + installed.Name + ". Si elle n'apparaît pas immédiatement, redémarre CYBER X.");
+        }
+        catch (Exception ex)
+        {
+            try { if (Directory.Exists(temporary)) Directory.Delete(temporary, true); } catch { }
+            return new(false, "Installation impossible : " + ex.Message + " Google peut refuser le téléchargement ou l'extension peut être incompatible avec WebView2.");
+        }
+    }
+
+    private static int GetCrxZipOffset(byte[] data)
+    {
+        if (data.Length < 16 || System.Text.Encoding.ASCII.GetString(data, 0, 4) != "Cr24")
+            throw new InvalidDataException("Le serveur n'a pas renvoyé un paquet CRX valide.");
+        var version = BitConverter.ToUInt32(data, 4);
+        if (version == 3)
+        {
+            var offset = checked(12 + (int)BitConverter.ToUInt32(data, 8));
+            if (offset >= data.Length) throw new InvalidDataException("En-tête CRX3 invalide.");
+            return offset;
+        }
+        if (version == 2)
+        {
+            var offset = checked(16 + (int)BitConverter.ToUInt32(data, 8) + (int)BitConverter.ToUInt32(data, 12));
+            if (offset >= data.Length) throw new InvalidDataException("En-tête CRX2 invalide.");
+            return offset;
+        }
+        throw new InvalidDataException("Version CRX non prise en charge.");
     }
 
     private void ActivateTab(BrowserTab tab)
