@@ -537,10 +537,17 @@ send({action:'category',category:'productivity'});
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36");
+        request.Headers.AcceptLanguage.ParseAdd("fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7");
+        // Depuis une adresse européenne, Google peut renvoyer la page de consentement
+        // au lieu du catalogue. Ce cookie indique le consentement aux cookies essentiels.
+        request.Headers.TryAddWithoutValidation("Cookie", "CONSENT=YES+");
         using var response = await ExtensionHttp.SendAsync(request);
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException($"Le Chrome Web Store a répondu HTTP {(int)response.StatusCode} ({response.ReasonPhrase}) pour : {url}");
         var html = await response.Content.ReadAsStringAsync();
+        if (html.Contains("consent.google.com", StringComparison.OrdinalIgnoreCase) ||
+            html.Contains("Before you continue to Google", StringComparison.OrdinalIgnoreCase))
+            throw new HttpRequestException("Google renvoie encore sa page de consentement au lieu du catalogue. La récupération des extensions est bloquée pour cette requête.");
         var found = new Dictionary<string, StoreExtension>(StringComparer.OrdinalIgnoreCase);
 
         // Le Chrome Web Store ne place pas toujours les fiches dans des liens HTML :
