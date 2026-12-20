@@ -456,7 +456,8 @@ const grid=document.getElementById('catalog'),count=document.getElementById('cou
 function send(obj){window.chrome.webview.postMessage('cyberx:extensions:'+JSON.stringify(obj))}
 document.querySelectorAll('.category').forEach(btn=>btn.onclick=()=>{document.querySelectorAll('.category').forEach(x=>x.classList.remove('active'));btn.classList.add('active');heading.textContent=btn.childNodes[0].textContent.trim();error.textContent='';grid.innerHTML='';count.textContent='Chargement de la catégorie…';send({action:'category',category:btn.dataset.id})});
 window.cyberxShowResults=items=>{grid.innerHTML='';count.textContent=items.length+' extension(s) trouvée(s)';if(!items.length){error.textContent='Aucune extension récupérée pour cette catégorie. La boutique peut limiter l’accès automatisé ou sa page a changé.';return}
-items.forEach(item=>{const card=document.createElement('article');card.className='card';const h=document.createElement('h3');h.textContent=item.name;const p=document.createElement('p');p.textContent='Extension référencée sur le Chrome Web Store.';const st=document.createElement('div');st.className='status';st.textContent=item.status;const b=document.createElement('button');b.textContent='Installer';b.onclick=()=>{b.disabled=true;b.textContent='Installation…';send({action:'install',id:item.id,name:item.name})};const link=document.createElement('a');link.href=item.url;link.target='_blank';link.rel='noopener';link.textContent='Voir la fiche officielle';link.style='display:inline-block;margin-left:10px;color:#ff9aa5';card.append(h,p,st,b,link);grid.append(card)})};
+items.forEach(item=>{const card=document.createElement('article');card.className='card';const h=document.createElement('h3');h.textContent=item.name;const p=document.createElement('p');p.textContent='Extension référencée sur le Chrome Web Store.';const st=document.createElement('div');st.className='status';st.textContent=item.status;const b=document.createElement('button');b.textContent='Installer';b.onclick=()=>{b.disabled=true;b.textContent='Installation…';send({action:'install',id:item.id,name:item.name})};const link=document.createElement('a');link.href='#';link.textContent='Voir la fiche officielle';link.style='display:inline-block;margin-left:10px;color:#ff9aa5';link.onclick=e=>{e.preventDefault();send({action:'open',id:item.id})};card.append(h,p,st,b,link);grid.append(card)})};
+window.cyberxInstallStarted=name=>{error.textContent='Installation de '+name+' : téléchargement du paquet Google, extraction et chargement dans WebView2…';document.querySelectorAll('.card button').forEach(b=>{if(b.disabled)b.textContent='Installation…'})};
 window.cyberxInstallResult=result=>{error.textContent=result.message;document.querySelectorAll('.card button').forEach(b=>{b.disabled=false;b.textContent='Installer'})};
 window.cyberxShowError=message=>{error.textContent=message;count.textContent='Chargement impossible'};
 send({action:'category',category:'productivity'});
@@ -485,10 +486,18 @@ send({action:'category',category:'productivity'});
                 if (!tab.IsClosed && tab.View.CoreWebView2 is not null)
                     await tab.View.CoreWebView2.ExecuteScriptAsync("window.cyberxShowResults(" + JsonSerializer.Serialize(results) + ")");
             }
+            else if (action == "open")
+            {
+                var id = root.TryGetProperty("id", out var i) ? i.GetString() ?? "" : "";
+                if (!Regex.IsMatch(id, "^[a-p]{32}$")) throw new InvalidDataException("Identifiant d'extension invalide.");
+                _ = AddTab("https://chromewebstore.google.com/detail/" + id);
+            }
             else if (action == "install")
             {
                 var id = root.TryGetProperty("id", out var i) ? i.GetString() ?? "" : "";
                 var name = root.TryGetProperty("name", out var n) ? n.GetString() ?? "Extension" : "Extension";
+                if (tab.View.CoreWebView2 is not null)
+                    await tab.View.CoreWebView2.ExecuteScriptAsync("window.cyberxInstallStarted(" + JsonSerializer.Serialize(name) + ")");
                 var result = await InstallChromeWebStoreExtensionAsync(id, name);
                 if (!tab.IsClosed && tab.View.CoreWebView2 is not null)
                     await tab.View.CoreWebView2.ExecuteScriptAsync("window.cyberxInstallResult(" + JsonSerializer.Serialize(result) + ")");
