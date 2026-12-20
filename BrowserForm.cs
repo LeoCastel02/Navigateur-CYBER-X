@@ -511,20 +511,22 @@ send({action:'category',category:'productivity'});
 
     private async Task<List<StoreExtension>> BrowseChromeWebStoreCategoryAsync(string category)
     {
+        // Les catégories du Chrome Web Store sont organisées en groupes/sous-catégories.
+        // Les anciens slugs plats (ex. /productivity ou /shopping) renvoient 404.
         var categories = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["productivity"] = "productivity",
-            ["accessibility"] = "accessibility",
-            ["developer-tools"] = "developer-tools",
-            ["education"] = "education",
-            ["entertainment"] = "entertainment",
-            ["lifestyle"] = "lifestyle",
-            ["news"] = "news",
-            ["photos"] = "photos",
-            ["search-tools"] = "search-tools",
-            ["shopping"] = "shopping",
-            ["social"] = "social",
-            ["communication"] = "communication"
+            ["productivity"] = "productivity/tools",
+            ["accessibility"] = "make-chrome-yours/accessibility",
+            ["developer-tools"] = "productivity/developer",
+            ["education"] = "productivity/education",
+            ["entertainment"] = "lifestyle/entertainment",
+            ["lifestyle"] = "lifestyle/household",
+            ["news"] = "lifestyle/news",
+            ["photos"] = "lifestyle/art",
+            ["search-tools"] = "productivity/tools",
+            ["shopping"] = "lifestyle/shopping",
+            ["social"] = "lifestyle/social",
+            ["communication"] = "productivity/communication"
         };
         if (!categories.TryGetValue(category, out var slug))
             throw new InvalidDataException("Catégorie Chrome Web Store inconnue.");
@@ -536,7 +538,8 @@ send({action:'category',category:'productivity'});
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36");
         using var response = await ExtensionHttp.SendAsync(request);
-        response.EnsureSuccessStatusCode();
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException($"Le Chrome Web Store a répondu HTTP {(int)response.StatusCode} ({response.ReasonPhrase}) pour : {url}");
         var html = await response.Content.ReadAsStringAsync();
         var found = new Dictionary<string, StoreExtension>(StringComparer.OrdinalIgnoreCase);
         foreach (Match match in Regex.Matches(html,
