@@ -356,6 +356,11 @@ public sealed class BrowserForm : Form
                     _ = ShowExtensionManagerAsync(tab);
                     return;
                 }
+                if (searchText.StartsWith("cyberx:extensions:", StringComparison.Ordinal))
+                {
+                    _ = HandleExtensionLibraryMessageAsync(tab, searchText);
+                    return;
+                }
                 if (!string.IsNullOrWhiteSpace(searchText))
                     NavigateTab(tab, searchText);
             };
@@ -407,39 +412,38 @@ public sealed class BrowserForm : Form
     private string ExtensionLibraryHtml()
     {
         return """
-<!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bibliothèque d'extensions • CYBER X</title>
 <style>
-:root{color-scheme:dark;--bg:#0f0f14;--panel:#191921;--card:#22222d;--accent:#ff374b;--muted:#a6a6b3}
+:root{color-scheme:dark;--bg:#0f0f14;--panel:#191921;--card:#22222d;--accent:#ff374b;--muted:#aaaab7}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 85% 0,#321722 0,transparent 34%),var(--bg);color:#f5f5f7;font:15px Segoe UI,Arial}
-main{max-width:1120px;margin:auto;padding:38px 28px 60px}.eyebrow{color:#ff7180;font-weight:700;letter-spacing:2px;font-size:12px}
-h1{font-size:34px;margin:9px 0}.intro{color:var(--muted);max-width:720px;line-height:1.6}
-.toolbar{display:flex;gap:12px;flex-wrap:wrap;margin:26px 0}.search{flex:1;min-width:220px;background:#252530;border:1px solid #41414e;border-radius:10px;padding:13px;color:white;font:inherit}
-button,.link{border:0;border-radius:9px;padding:12px 16px;background:var(--accent);color:white;font-weight:700;cursor:pointer;text-decoration:none}
-.secondary{background:#343441}.section{display:flex;align-items:center;justify-content:space-between;margin:32px 0 14px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:15px}
-.card{background:linear-gradient(145deg,#24242f,#191921);border:1px solid #373743;border-radius:14px;padding:19px;min-height:180px}
-.symbol{width:44px;height:44px;border-radius:12px;background:#3a2029;display:grid;place-items:center;font-size:23px;margin-bottom:14px}
-.card h3{margin:0 0 8px}.card p{color:var(--muted);line-height:1.5;min-height:44px;margin:0 0 15px}
-.note{margin-top:24px;padding:16px;border:1px solid #59414a;background:#291c23;border-radius:12px;color:#e5cbd0;line-height:1.55}
-.small{font-size:12px;color:var(--muted)}@media(max-width:600px){main{padding:25px 16px}h1{font-size:27px}}
+main{max-width:1180px;margin:auto;padding:36px 26px 60px}.eyebrow{color:#ff7180;font-weight:700;letter-spacing:2px;font-size:12px}
+h1{font-size:34px;margin:9px 0}.intro{color:var(--muted);max-width:800px;line-height:1.6}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;margin:24px 0}.search{flex:1;min-width:220px;background:#252530;border:1px solid #41414e;border-radius:10px;padding:13px;color:white;font:inherit}
+button{border:0;border-radius:9px;padding:12px 16px;background:var(--accent);color:white;font-weight:700;cursor:pointer}.secondary{background:#343441}
+.section{display:flex;align-items:center;justify-content:space-between;margin:28px 0 14px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:15px}
+.card{background:linear-gradient(145deg,#24242f,#191921);border:1px solid #373743;border-radius:14px;padding:18px;min-height:180px}
+.symbol{width:42px;height:42px;border-radius:12px;background:#3a2029;display:grid;place-items:center;font-size:22px;margin-bottom:12px}
+.card h3{margin:0 0 8px}.card p{color:var(--muted);line-height:1.5;min-height:42px;margin:0 0 12px}.status{font-size:12px;color:#e8c3a2;margin:0 0 12px}
+.small{font-size:12px;color:var(--muted)}.note{margin-top:22px;padding:15px;border:1px solid #59414a;background:#291c23;border-radius:12px;color:#e5cbd0;line-height:1.55}
+#error{color:#ff9da8;white-space:pre-wrap;margin:12px 0}@media(max-width:600px){main{padding:24px 15px}h1{font-size:27px}}
 </style></head><body><main>
 <div class="eyebrow">CYBER X • EXTENSIONS</div><h1>Bibliothèque d'extensions</h1>
-<p class="intro">Découvre des extensions Chromium pouvant être étudiées pour CYBER X. Chaque extension doit être vérifiée avant installation : la compatibilité n'est jamais garantie uniquement parce qu'elle fonctionne dans Chrome.</p>
-<div class="toolbar"><input id="q" class="search" placeholder="Rechercher une extension ou une catégorie…" aria-label="Rechercher"><button class="secondary" onclick="window.chrome.webview.postMessage('cyberx:extensions:manage')">Mes extensions installées</button></div>
-<div class="section"><h2>Catalogue</h2><span class="small" id="count"></span></div>
-<div class="grid" id="catalog">
-<article class="card" data-search="bloqueur publicité confidentialité sécurité ublock origin lite"><div class="symbol">🛡️</div><h3>uBlock Origin Lite</h3><p>Blocage de contenus publicitaires et de suivi, conçu autour des API modernes de Chrome.</p><a class="link" href="https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahemmfegblnjhmdhhgfjpioljno" target="_blank">Voir la fiche officielle</a></article>
-<article class="card" data-search="dark reader sombre apparence personnalisation"><div class="symbol">🌙</div><h3>Dark Reader</h3><p>Applique un thème sombre aux sites web. Certaines fonctions peuvent dépendre des API prises en charge.</p><a class="link" href="https://chromewebstore.google.com/detail/dark-reader/eimadpbcbfnmbkopoojfekhnkhdbieeh" target="_blank">Voir la fiche officielle</a></article>
-<article class="card" data-search="keepa shopping prix achats"><div class="symbol">📊</div><h3>Keepa</h3><p>Suivi de prix et historique pour les pages de produits prises en charge.</p><a class="link" href="https://chromewebstore.google.com/detail/keepa-amazon-price-tracker/neebplgakaahbhdphmkckjjlegaipedb" target="_blank">Voir la fiche officielle</a></article>
-</div>
-<p class="small">Les fiches officielles permettent de consulter les extensions. Le bouton de la boutique ne les installe pas automatiquement dans WebView2.</p>
-<div class="note"><b>Installation dans CYBER X</b><br>WebView2 demande un dossier d'extension décompressé contenant <code>manifest.json</code>. Télécharge une version depuis une source officielle, vérifie-la, puis utilise « Mes extensions installées » pour l'ajouter. Les extensions nécessitant des API Chrome non prises en charge peuvent échouer.</div>
+<p class="intro">Recherche dans le catalogue public du Chrome Web Store. CYBER X tente de récupérer le paquet officiel puis de l'installer dans WebView2. Certaines extensions peuvent être indisponibles ou incompatibles.</p>
+<div class="toolbar"><input id="q" class="search" placeholder="Rechercher sur le Chrome Web Store…" aria-label="Rechercher"><button id="search">Rechercher</button><button class="secondary" onclick="window.chrome.webview.postMessage('cyberx:extensions:manage')">Mes extensions installées</button></div>
+<div id="error"></div><div class="section"><h2>Résultats du Chrome Web Store</h2><span class="small" id="count">Effectue une recherche pour commencer</span></div>
+<div class="grid" id="catalog"></div>
+<p class="small">Les résultats dépendent de l'accès public aux pages de la boutique. Une extension affichée n'est pas nécessairement installable.</p>
+<div class="note"><b>Installation automatique</b><br>Le bouton Installer télécharge le paquet CRX depuis le service de distribution Google, le décompresse dans le dossier CYBER X et demande à WebView2 de le charger. Si Google refuse le paquet ou si une API requise manque, l'installation est signalée comme impossible.</div>
 </main><script>
-const q=document.getElementById('q'),cards=[...document.querySelectorAll('.card')],count=document.getElementById('count');
-function filter(){let s=q.value.toLowerCase();let n=0;cards.forEach(c=>{let show=c.dataset.search.includes(s)||c.innerText.toLowerCase().includes(s);c.style.display=show?'':'none';if(show)n++});count.textContent=n+' extension(s) affichée(s)'}
-q.addEventListener('input',filter);filter();
+const q=document.getElementById('q'),grid=document.getElementById('catalog'),count=document.getElementById('count'),error=document.getElementById('error');
+function send(obj){window.chrome.webview.postMessage('cyberx:extensions:'+JSON.stringify(obj))}
+document.getElementById('search').onclick=()=>{error.textContent='';grid.innerHTML='';count.textContent='Recherche en cours…';send({action:'search',query:q.value.trim()})};
+q.addEventListener('keydown',e=>{if(e.key==='Enter')document.getElementById('search').click()});
+window.cyberxShowResults=items=>{grid.innerHTML='';count.textContent=items.length+' résultat(s)';if(!items.length){error.textContent='Aucun résultat récupéré. La boutique peut limiter l’accès automatisé ou la structure de sa page a changé.';return}
+items.forEach(item=>{const card=document.createElement('article');card.className='card';const h=document.createElement('h3');h.textContent=item.name;const p=document.createElement('p');p.textContent='Extension référencée sur le Chrome Web Store.';const st=document.createElement('div');st.className='status';st.textContent=item.status;const b=document.createElement('button');b.textContent='Installer';b.onclick=()=>{b.disabled=true;b.textContent='Installation…';send({action:'install',id:item.id,name:item.name})};const link=document.createElement('a');link.href=item.url;link.target='_blank';link.rel='noopener';link.textContent='Voir la fiche officielle';link.style='display:inline-block;margin-left:10px;color:#ff9aa5';card.append(h,p,st,b,link);grid.append(card)})};
+window.cyberxInstallResult=result=>{error.textContent=result.message;document.querySelectorAll('.card button').forEach(b=>{b.disabled=false;b.textContent='Installer'})};
+window.cyberxShowError=message=>{error.textContent=message;count.textContent='Recherche impossible'};
 </script></body></html>
 """;
     }
