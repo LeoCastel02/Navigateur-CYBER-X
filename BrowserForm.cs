@@ -542,18 +542,52 @@ send({action:'category',category:'productivity'});
             throw new HttpRequestException($"Le Chrome Web Store a répondu HTTP {(int)response.StatusCode} ({response.ReasonPhrase}) pour : {url}");
         var html = await response.Content.ReadAsStringAsync();
         var found = new Dictionary<string, StoreExtension>(StringComparer.OrdinalIgnoreCase);
+
+        // Le Chrome Web Store ne place pas toujours les fiches dans des liens HTML :
+        // les cartes peuvent être intégrées au bloc de données AF_initDataCallback.
+        // On garde d'abord la méthode HTML classique, puis on récupère les identifiants
+        // présents dans les données intégrées.
         foreach (Match match in Regex.Matches(html,
             @"href=""(?<url>/detail/[^""]+/(?<id>[a-p]{32})[^""]*)""[^>]*>(?<text>.*?)</a>",
             RegexOptions.IgnoreCase | RegexOptions.Singleline))
         {
             var id = match.Groups["id"].Value;
             var name = Regex.Replace(match.Groups["text"].Value, "<.*?>", " ");
-            name = System.Net.WebUtility.HtmlDecode(Regex.Replace(name, @"\s+", " ")).Trim();
-            if (string.IsNullOrWhiteSpace(name) || name.Length > 120) name = "Extension Chrome";
+            name = System.Net.WebUtility.HtmlDecode(Regex.Replace(name, @"\\s+", " ")).Trim();
+            if (string.IsNullOrWhiteSpace(name) || name.Length > 120)
+                name = GetExtensionNameFromSlug(match.Groups["url"].Value, id);
             if (!found.ContainsKey(id))
                 found[id] = new StoreExtension(id, name, "https://chromewebstore.google.com" + match.Groups["url"].Value, "Compatibilité WebView2 à vérifier");
         }
+
+        foreach (Match match in Regex.Matches(html, @"(?<![a-p])[a-p]{32}(?![a-p])"))
+        {
+            var id = match.Value;
+            if (found.ContainsKey(id)) continue;
+
+            var before = html.Substring(Math.Max(0, match.Index - 180), Math.Min(180, match.Index));
+            var afterStart = match.Index + match.Length;
+            var after = html.Substring(afterStart, Math.Min(260, html.Length - afterStart));
+            var context = before + after;
+            var slugMatch = Regex.Match(context, @"/detail/(?<slug>[a-z0-9-]{2,100})/", RegexOptions.IgnoreCase);
+            var name = slugMatch.Success
+                ? GetExtensionNameFromSlug(slugMatch.Groups["slug"].Value, id)
+                : "Extension Chrome (" + id[..6] + ")";
+            var detailUrl = "https://chromewebstore.google.com/detail/" + id;
+            found[id] = new StoreExtension(id, name, detailUrl, "Compatibilité WebView2 à vérifier");
+        }
+
         return found.Values.Take(60).ToList();
+    }
+
+    private static string GetExtensionNameFromSlug(string value, string id)
+    {
+        var match = Regex.Match(value, @"/detail/(?<slug>[a-z0-9-]{2,100})/", RegexOptions.IgnoreCase);
+        var slug = match.Success ? match.Groups["slug"].Value : value;
+        slug = Regex.Replace(slug, @"[^a-zA-Z0-9-]", "");
+        var name = string.Join(" ", slug.Split('-', StringSplitOptions.RemoveEmptyEntries)
+            .Select(part => char.ToUpperInvariant(part[0]) + part[1..]));
+        return string.IsNullOrWhiteSpace(name) ? "Extension Chrome (" + id[..6] + ")" : name;
     }
 
     private async Task<List<StoreExtension>> SearchChromeWebStoreAsync(string query)
