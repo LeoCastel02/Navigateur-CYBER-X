@@ -535,56 +535,87 @@ send({action:'category',category:'productivity'});
 
     private async Task<List<StoreExtension>> FetchChromeWebStorePageAsync(string url)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36");
-        request.Headers.AcceptLanguage.ParseAdd("fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7");
-        // Depuis une adresse européenne, Google peut renvoyer la page de consentement
-        // au lieu du catalogue. Ce cookie indique le consentement aux cookies essentiels.
-        request.Headers.TryAddWithoutValidation("Cookie", "CONSENT=YES+");
-        using var response = await ExtensionHttp.SendAsync(request);
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"Le Chrome Web Store a répondu HTTP {(int)response.StatusCode} ({response.ReasonPhrase}) pour : {url}");
-        var html = await response.Content.ReadAsStringAsync();
-        if (html.Contains("consent.google.com", StringComparison.OrdinalIgnoreCase) ||
-            html.Contains("Before you continue to Google", StringComparison.OrdinalIgnoreCase))
-            throw new HttpRequestException("Google renvoie encore sa page de consentement au lieu du catalogue. La récupération des extensions est bloquée pour cette requête.");
-        var found = new Dictionary<string, StoreExtension>(StringComparer.OrdinalIgnoreCase);
-
-        // Le Chrome Web Store ne place pas toujours les fiches dans des liens HTML :
-        // les cartes peuvent être intégrées au bloc de données AF_initDataCallback.
-        // On garde d'abord la méthode HTML classique, puis on récupère les identifiants
-        // présents dans les données intégrées.
-        foreach (Match match in Regex.Matches(html,
-            @"href=""(?<url>/detail/[^""]+/(?<id>[a-p]{32})[^""]*)""[^>]*>(?<text>.*?)</a>",
-            RegexOptions.IgnoreCase | RegexOptions.Singleline))
+        // Utilise un vrai moteur WebView2 pour laisser le Chrome Web Store exécuter
+        // son JavaScript et charger ses cartes, au lieu de parser une réponse HTTP brute.
+        using var probe = new WebView2
         {
-            var id = match.Groups["id"].Value;
-            var name = Regex.Replace(match.Groups["text"].Value, "<.*?>", " ");
-            name = System.Net.WebUtility.HtmlDecode(Regex.Replace(name, @"\\s+", " ")).Trim();
-            if (string.IsNullOrWhiteSpace(name) || name.Length > 120)
-                name = GetExtensionNameFromSlug(match.Groups["url"].Value, id);
-            if (!found.ContainsKey(id))
-                found[id] = new StoreExtension(id, name, "https://chromewebstore.google.com" + match.Groups["url"].Value, "Compatibilité WebView2 à vérifier");
-        }
-
-        foreach (Match match in Regex.Matches(html, @"(?<![a-p])[a-p]{32}(?![a-p])"))
+            Visible = false,
+            Size = new Size(1, 1)
+        };
+        browserHost.Controls.Add(probe);
+        try
         {
-            var id = match.Value;
-            if (found.ContainsKey(id)) continue;
+            var environment = normalEnvironment ??= await CreateNormalEnvironmentAsync();
+            await probe.EnsureCoreWebView2Async(environment);
+            probe.CoreWebView2.Settings.AreDevToolsEnabled = false;
+            probe.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
 
-            var before = html.Substring(Math.Max(0, match.Index - 180), Math.Min(180, match.Index));
-            var afterStart = match.Index + match.Length;
-            var after = html.Substring(afterStart, Math.Min(260, html.Length - afterStart));
-            var context = before + after;
-            var slugMatch = Regex.Match(context, @"/detail/(?<slug>[a-z0-9-]{2,100})/", RegexOptions.IgnoreCase);
-            var name = slugMatch.Success
-                ? GetExtensionNameFromSlug(slugMatch.Groups["slug"].Value, id)
-                : "Extension Chrome (" + id[..6] + ")";
-            var detailUrl = "https://chromewebstore.google.com/detail/" + id;
-            found[id] = new StoreExtension(id, name, detailUrl, "Compatibilité WebView2 à vérifier");
+            var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
+            {
+                probe.CoreWebView2.NavigationCompleted -= OnNavigationCompleted;
+                if (e.IsSuccess) completed.TrySetResult(true);
+                else completed.TrySetException(new HttpRequestException(
+                    "Le Chrome Web Store n'a pas pu charger la page (WebErrorStatus : " + e.WebErrorStatus + ")."));
+            }
+
+            probe.CoreWebView2.NavigationCompleted += OnNavigationCompleted;
+            probe.CoreWebView2.Navigate(url);
+            await completed.Task.WaitAsync(TimeSpan.FromSeconds(35));
+
+            // Laisse le temps aux composants de catalogue de s'hydrater après le chargement.
+            await Task.Delay(2500);
+            const string script = """
+                (() => {
+                  const rows = [];
+                  const seen = new Set();
+                  for (const a of document.querySelectorAll('a[href*="/detail/"]')) {
+                    const href = a.href || '';
+                    const m = href.match(/\/detail\/[^/]+\/([a-p]{32})(?:[/?#]|$)/i)
+                           || href.match(/\/detail\/([a-p]{32})(?:[/?#]|$)/i);
+                    if (!m) continue;
+                    const id = m[1];
+                    if (seen.has(id)) continue;
+                    seen.add(id);
+                    const card = a.closest('c-wiz, [role="listitem"], .a-d-na, section, article') || a;
+                    const nameNode = card.querySelector('[title], h3, h2, .e-f-y, .a-f-e');
+                    const name = (nameNode?.getAttribute('title') || nameNode?.innerText || a.innerText || '').trim();
+                    rows.push({ id, name: name || ('Extension Chrome ' + id.slice(0,6)), url: href });
+                  }
+                  return JSON.stringify({ title: document.title, count: rows.length, rows });
+                })()
+                """;
+            var raw = await probe.CoreWebView2.ExecuteScriptAsync(script);
+            var json = JsonSerializer.Deserialize<string>(raw) ?? "{}";
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (!root.TryGetProperty("rows", out var rows))
+                throw new InvalidDataException("La page du Chrome Web Store n'a pas retourné de catalogue lisible.");
+            var results = new List<StoreExtension>();
+            foreach (var row in rows.EnumerateArray())
+            {
+                var id = row.GetProperty("id").GetString() ?? "";
+                if (!Regex.IsMatch(id, "^[a-p]{32}$")) continue;
+                var name = row.TryGetProperty("name", out var n) ? n.GetString() ?? "Extension Chrome" : "Extension Chrome";
+                var link = row.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
+                if (string.IsNullOrWhiteSpace(link)) link = "https://chromewebstore.google.com/detail/" + id;
+                results.Add(new StoreExtension(id, name, link, "Compatibilité WebView2 à vérifier"));
+            }
+
+            if (results.Count == 0)
+            {
+                var title = root.TryGetProperty("title", out var titleElement) ? titleElement.GetString() : "";
+                throw new InvalidDataException(
+                    "WebView2 a chargé la page, mais aucune fiche d'extension n'a été détectée. Page reçue : " +
+                    (string.IsNullOrWhiteSpace(title) ? "(titre absent)" : title) +
+                    ". Le Chrome Web Store a peut-être changé sa structure ou demandé une validation.");
+            }
+            return results.Take(60).ToList();
         }
-
-        return found.Values.Take(60).ToList();
+        finally
+        {
+            browserHost.Controls.Remove(probe);
+        }
     }
 
     private static string GetExtensionNameFromSlug(string value, string id)
