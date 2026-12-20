@@ -497,7 +497,7 @@ window.cyberxShowError=message=>{error.textContent=message;count.textContent='Re
         var html = await response.Content.ReadAsStringAsync();
         var found = new Dictionary<string, StoreExtension>(StringComparer.OrdinalIgnoreCase);
         foreach (Match match in Regex.Matches(html,
-            "href=\\"(?<url>/detail/[^\\"]+/(?<id>[a-p]{32})[^\\"]*)\\"[^>]*>(?<text>.*?)</a>",
+            @"href=""(?<url>/detail/[^""]+/(?<id>[a-p]{32})[^""]*)""[^>]*>(?<text>.*?)</a>",
             RegexOptions.IgnoreCase | RegexOptions.Singleline))
         {
             var id = match.Groups["id"].Value;
