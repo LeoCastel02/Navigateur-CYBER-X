@@ -420,31 +420,46 @@ public sealed class BrowserForm : Form
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 85% 0,#321722 0,transparent 34%),var(--bg);color:#f5f5f7;font:15px Segoe UI,Arial}
 main{max-width:1180px;margin:auto;padding:36px 26px 60px}.eyebrow{color:#ff7180;font-weight:700;letter-spacing:2px;font-size:12px}
 h1{font-size:34px;margin:9px 0}.intro{color:var(--muted);max-width:800px;line-height:1.6}
-.toolbar{display:flex;gap:10px;flex-wrap:wrap;margin:24px 0}.search{flex:1;min-width:220px;background:#252530;border:1px solid #41414e;border-radius:10px;padding:13px;color:white;font:inherit}
+.categories{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:25px 0}
+.category{background:#24242f;border:1px solid #41414e;text-align:left;min-height:62px;border-radius:10px;padding:12px 14px}
+.category.active{background:#51232e;border-color:var(--accent)}.category span{display:block;font-size:12px;color:#c2bfca;font-weight:400;margin-top:4px}
 button{border:0;border-radius:9px;padding:12px 16px;background:var(--accent);color:white;font-weight:700;cursor:pointer}.secondary{background:#343441}
 .section{display:flex;align-items:center;justify-content:space-between;margin:28px 0 14px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:15px}
 .card{background:linear-gradient(145deg,#24242f,#191921);border:1px solid #373743;border-radius:14px;padding:18px;min-height:180px}
-.symbol{width:42px;height:42px;border-radius:12px;background:#3a2029;display:grid;place-items:center;font-size:22px;margin-bottom:12px}
 .card h3{margin:0 0 8px}.card p{color:var(--muted);line-height:1.5;min-height:42px;margin:0 0 12px}.status{font-size:12px;color:#e8c3a2;margin:0 0 12px}
 .small{font-size:12px;color:var(--muted)}.note{margin-top:22px;padding:15px;border:1px solid #59414a;background:#291c23;border-radius:12px;color:#e5cbd0;line-height:1.55}
 #error{color:#ff9da8;white-space:pre-wrap;margin:12px 0}@media(max-width:600px){main{padding:24px 15px}h1{font-size:27px}}
 </style></head><body><main>
 <div class="eyebrow">CYBER X • EXTENSIONS</div><h1>Bibliothèque d'extensions</h1>
-<p class="intro">Recherche dans le catalogue public du Chrome Web Store. CYBER X tente de récupérer le paquet officiel puis de l'installer dans WebView2. Certaines extensions peuvent être indisponibles ou incompatibles.</p>
-<div class="toolbar"><input id="q" class="search" placeholder="Rechercher sur le Chrome Web Store…" aria-label="Rechercher"><button id="search">Rechercher</button><button class="secondary" onclick="window.chrome.webview.postMessage('cyberx:extensions:manage')">Mes extensions installées</button></div>
-<div id="error"></div><div class="section"><h2>Résultats du Chrome Web Store</h2><span class="small" id="count">Effectue une recherche pour commencer</span></div>
+<p class="intro">Parcours les catégories du Chrome Web Store, comme dans la boutique officielle. Sélectionne une catégorie pour afficher ses extensions, puis installe celles que CYBER X peut charger. La compatibilité WebView2 n'est pas garantie pour toutes.</p>
+<div class="categories" id="categories">
+<button class="category active" data-id="productivity">Productivité<span>Organisation et travail</span></button>
+<button class="category" data-id="accessibility">Accessibilité<span>Confort de lecture</span></button>
+<button class="category" data-id="developer-tools">Outils de développement<span>Création et test</span></button>
+<button class="category" data-id="education">Éducation<span>Apprentissage</span></button>
+<button class="category" data-id="entertainment">Divertissement<span>Audio et vidéo</span></button>
+<button class="category" data-id="lifestyle">Mode de vie<span>Services du quotidien</span></button>
+<button class="category" data-id="news">Actualités<span>Informations</span></button>
+<button class="category" data-id="photos">Photos<span>Images et capture</span></button>
+<button class="category" data-id="search-tools">Outils de recherche<span>Recherche sur le Web</span></button>
+<button class="category" data-id="shopping">Shopping<span>Achats et comparateurs</span></button>
+<button class="category" data-id="social">Réseaux sociaux<span>Communautés</span></button>
+<button class="category" data-id="communication">Communication<span>Messagerie</span></button>
+</div>
+<div class="section"><h2 id="heading">Productivité</h2><button class="secondary" onclick="window.chrome.webview.postMessage('cyberx:extensions:manage')">Mes extensions installées</button></div>
+<div id="error"></div><span class="small" id="count">Chargement des extensions…</span>
 <div class="grid" id="catalog"></div>
-<p class="small">Les résultats dépendent de l'accès public aux pages de la boutique. Une extension affichée n'est pas nécessairement installable.</p>
-<div class="note"><b>Installation automatique</b><br>Le bouton Installer télécharge le paquet CRX depuis le service de distribution Google, le décompresse dans le dossier CYBER X et demande à WebView2 de le charger. Si Google refuse le paquet ou si une API requise manque, l'installation est signalée comme impossible.</div>
+<p class="small">Les extensions affichées proviennent de la page publique de la catégorie sélectionnée. La boutique peut limiter l'accès automatisé ou modifier sa structure.</p>
+<div class="note"><b>Installation automatique</b><br>Le bouton Installer télécharge le paquet depuis le service de distribution Google, le décompresse dans le dossier CYBER X et demande à WebView2 de le charger. Certaines extensions peuvent être refusées ou incompatibles.</div>
 </main><script>
-const q=document.getElementById('q'),grid=document.getElementById('catalog'),count=document.getElementById('count'),error=document.getElementById('error');
+const grid=document.getElementById('catalog'),count=document.getElementById('count'),error=document.getElementById('error'),heading=document.getElementById('heading');
 function send(obj){window.chrome.webview.postMessage('cyberx:extensions:'+JSON.stringify(obj))}
-document.getElementById('search').onclick=()=>{error.textContent='';grid.innerHTML='';count.textContent='Recherche en cours…';send({action:'search',query:q.value.trim()})};
-q.addEventListener('keydown',e=>{if(e.key==='Enter')document.getElementById('search').click()});
-window.cyberxShowResults=items=>{grid.innerHTML='';count.textContent=items.length+' résultat(s)';if(!items.length){error.textContent='Aucun résultat récupéré. La boutique peut limiter l’accès automatisé ou la structure de sa page a changé.';return}
+document.querySelectorAll('.category').forEach(btn=>btn.onclick=()=>{document.querySelectorAll('.category').forEach(x=>x.classList.remove('active'));btn.classList.add('active');heading.textContent=btn.childNodes[0].textContent.trim();error.textContent='';grid.innerHTML='';count.textContent='Chargement de la catégorie…';send({action:'category',category:btn.dataset.id})});
+window.cyberxShowResults=items=>{grid.innerHTML='';count.textContent=items.length+' extension(s) trouvée(s)';if(!items.length){error.textContent='Aucune extension récupérée pour cette catégorie. La boutique peut limiter l’accès automatisé ou sa page a changé.';return}
 items.forEach(item=>{const card=document.createElement('article');card.className='card';const h=document.createElement('h3');h.textContent=item.name;const p=document.createElement('p');p.textContent='Extension référencée sur le Chrome Web Store.';const st=document.createElement('div');st.className='status';st.textContent=item.status;const b=document.createElement('button');b.textContent='Installer';b.onclick=()=>{b.disabled=true;b.textContent='Installation…';send({action:'install',id:item.id,name:item.name})};const link=document.createElement('a');link.href=item.url;link.target='_blank';link.rel='noopener';link.textContent='Voir la fiche officielle';link.style='display:inline-block;margin-left:10px;color:#ff9aa5';card.append(h,p,st,b,link);grid.append(card)})};
 window.cyberxInstallResult=result=>{error.textContent=result.message;document.querySelectorAll('.card button').forEach(b=>{b.disabled=false;b.textContent='Installer'})};
-window.cyberxShowError=message=>{error.textContent=message;count.textContent='Recherche impossible'};
+window.cyberxShowError=message=>{error.textContent=message;count.textContent='Chargement impossible'};
+send({action:'category',category:'productivity'});
 </script></body></html>
 """;
     }
@@ -456,7 +471,14 @@ window.cyberxShowError=message=>{error.textContent=message;count.textContent='Re
             using var request = JsonDocument.Parse(message["cyberx:extensions:".Length..]);
             var root = request.RootElement;
             var action = root.TryGetProperty("action", out var a) ? a.GetString() : "";
-            if (action == "search")
+            if (action == "category")
+            {
+                var category = root.TryGetProperty("category", out var c) ? c.GetString() ?? "" : "";
+                var results = await BrowseChromeWebStoreCategoryAsync(category);
+                if (!tab.IsClosed && tab.View.CoreWebView2 is not null)
+                    await tab.View.CoreWebView2.ExecuteScriptAsync("window.cyberxShowResults(" + JsonSerializer.Serialize(results) + ")");
+            }
+            else if (action == "search")
             {
                 var query = root.TryGetProperty("query", out var q) ? q.GetString()?.Trim() ?? "" : "";
                 var results = await SearchChromeWebStoreAsync(query);
@@ -487,9 +509,30 @@ window.cyberxShowError=message=>{error.textContent=message;count.textContent='Re
     private sealed record StoreExtension(string Id, string Name, string Url, string Status);
     private sealed record ExtensionInstallResult(bool Success, string Message);
 
-    private async Task<List<StoreExtension>> SearchChromeWebStoreAsync(string query)
+    private async Task<List<StoreExtension>> BrowseChromeWebStoreCategoryAsync(string category)
     {
-        var url = "https://chromewebstore.google.com/search/" + Uri.EscapeDataString(query) + "?hl=fr";
+        var categories = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["productivity"] = "productivity",
+            ["accessibility"] = "accessibility",
+            ["developer-tools"] = "developer-tools",
+            ["education"] = "education",
+            ["entertainment"] = "entertainment",
+            ["lifestyle"] = "lifestyle",
+            ["news"] = "news",
+            ["photos"] = "photos",
+            ["search-tools"] = "search-tools",
+            ["shopping"] = "shopping",
+            ["social"] = "social",
+            ["communication"] = "communication"
+        };
+        if (!categories.TryGetValue(category, out var slug))
+            throw new InvalidDataException("Catégorie Chrome Web Store inconnue.");
+        return await FetchChromeWebStorePageAsync("https://chromewebstore.google.com/category/extensions/" + slug + "?hl=fr");
+    }
+
+    private async Task<List<StoreExtension>> FetchChromeWebStorePageAsync(string url)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36");
         using var response = await ExtensionHttp.SendAsync(request);
@@ -508,6 +551,14 @@ window.cyberxShowError=message=>{error.textContent=message;count.textContent='Re
                 found[id] = new StoreExtension(id, name, "https://chromewebstore.google.com" + match.Groups["url"].Value, "Compatibilité WebView2 à vérifier");
         }
         return found.Values.Take(60).ToList();
+    }
+
+    private async Task<List<StoreExtension>> SearchChromeWebStoreAsync(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+            throw new InvalidDataException("Choisis une catégorie pour parcourir les extensions.");
+        var url = "https://chromewebstore.google.com/search/" + Uri.EscapeDataString(query) + "?hl=fr";
+        return await FetchChromeWebStorePageAsync(url);
     }
 
     private async Task<ExtensionInstallResult> InstallChromeWebStoreExtensionAsync(string id, string name)
